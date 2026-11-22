@@ -1,0 +1,25 @@
+"""Role checks run inside the bounded sub-contract validator, not in transport."""
+
+
+def validate_role_sources(stage, value, context):
+    by_id = {r['id']: r for r in context['teaching'] + context['defense']}
+    for claim in value.get('claims', []):
+        for sid in claim.get('segment_ids', []):
+            if sid not in by_id or by_id[sid]['role'] != 'candidate':
+                raise ValueError('历史命题引用了非考生原话：' + str(sid))
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, child in node.items():
+                if key in ('question_segment_ids', 'answer_segment_ids', 'final_answer_segment_ids', 'correction_segment_ids') and isinstance(child, list):
+                    for sid in child:
+                        if sid not in by_id:
+                            continue
+                        expected = 'interviewer' if key == 'question_segment_ids' and sid.startswith('D') else 'candidate'
+                        if by_id[sid]['role'] != expected:
+                            raise ValueError(f'{stage}.{key}身份不符：{sid}')
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+    walk(value)

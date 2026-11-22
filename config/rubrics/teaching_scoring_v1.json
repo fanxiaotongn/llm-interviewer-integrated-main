@@ -1,0 +1,29 @@
+{
+  "version": "teaching_scoring_v1",
+  "modules": {
+    "teaching_implementation": {
+      "max_score": 35,
+      "dimensions": [
+        {"id": "motivation", "name": "情境与学习动机", "max_score": 6, "evidence_ids": [1, 2, 3], "bands": [[0, 1.5], [2, 3], [3.5, 4.5], [5, 6]]},
+        {"id": "content", "name": "内容准确与教学呈现", "max_score": 10, "evidence_ids": [4, 5, 6, 7], "bands": [[0, 3], [3.5, 5], [5.5, 7], [7.5, 8.5], [9, 10]]},
+        {"id": "interaction", "name": "师生互动与问题引导", "max_score": 4, "evidence_ids": [8, 9], "bands": [[0, 1], [1.5, 2], [2.5, 3], [3.5, 4]]},
+        {"id": "board", "name": "板书设计与呈现", "max_score": 8, "evidence_ids": [11, 12], "bands": [[0, 2], [2.5, 4], [4.5, 6], [6.5, 8]]},
+        {"id": "organization", "name": "教学组织与实施效果", "max_score": 7, "evidence_ids": [13, 14, 15], "bands": [[0, 2], [2.5, 4], [4.5, 5.5], [6, 7]]}
+      ],
+      "rules": [
+        "先判断核心功能是否整体成立，再判断区间和区间内分数",
+        "单次口误、停顿、反馈不足不能单独导致降档",
+        "同类问题持续并影响整体功能时才允许降档",
+        "同一问题只能在最相关维度产生主要影响",
+        "总分由五个维度分数相加"
+      ]
+    },
+    "teaching_evaluation": {
+      "max_score": 10,
+      "dimensions": [
+        {"id": "过程性评价", "items": 5, "item_score": 1.0},
+        {"id": "效果评价", "items": 5, "item_score": 1.0}
+      ]
+    }
+  }
+}

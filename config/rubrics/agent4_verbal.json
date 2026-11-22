@@ -1,0 +1,248 @@
+{
+  "agent": "agent4_verbal",
+  "rubric_id": "teacher_qualification_verbal_v3",
+  "rubric_name": "教资面试言语表达评分标准（v3）",
+  "rubric_version": "agent4_v3.4_final",
+  "source_rubric_id": "teacher_qualification_appearance_verbal_v3",
+  "max_score": 15,
+  "scoring_policy": {
+    "score_step": null,
+    "score_precision": 1,
+    "selection_order": "choose_level_then_score_inside_range",
+    "note": "先依据A、B、C档描述确定档位，再结合正负证据的具体性、出现范围和实际影响确定档内分数；不另设档内数字子区间。赘词、重复、语速和停顿指标用于定位复核片段，不按单一数值直接定档。主要内容仍可理解只说明未必达到C档，不等于清晰度或流畅度表现较好。没有明显负面表现也不能单独作为高分依据；高分须有明确、稳定的正向表现证据。保留一位小数，等级边界按一位小数互不重叠。",
+    "reason_format": {
+      "required_fields": [
+        "overall_assessment",
+        "strengths",
+        "issues"
+      ],
+      "description": "每个维度说明整体表现、支持判断的正面与负面证据，以及问题是否反复出现、对表达或交流造成何种实际影响，并解释当前分数。不得只列指标或用‘仍可理解’替代影响分析。"
+    },
+    "no_student_teaching_note": "本场景为无生试讲。提问后的停顿时长、提问次数及自问自答本身不直接加分或扣分；不得仅因留白少、留白为0或出现自问自答而判入C档。只有音频中可直接听出的急促、突兀或不自然衔接，才可作为相应表现的证据。",
+    "dimension_scope": [
+      "本模块只评价言语表达形式和口头交流方式。",
+      "历史事实、学科知识和教学内容的正误由Agent7评价，不得仅因内容错误重复扣减本模块分数。",
+      "反馈内容是否具体、是否纠正理解、是否促进学习由Agent8评价；本模块只评价反馈话语的表达方式和交流语气。",
+      "站姿、眼神、手势、身体朝向等视觉表现由Agent3评价，不作为本模块证据。"
+    ],
+    "input_metric_note": "filler_density_per_100由单元转写派生，计算为100×filler_count/character_count；不调用缺失的pitch_var或rate_stability。Qwen仍直接听取单元音频。",
+    "score_level_alignment": "输出档位必须与对应分数区间一致；不一致时应重新核对评分，不能保留矛盾结果。",
+    "score_location_rule": "清晰度：主要内容仍可理解只说明未必达到C档；若赘词、重复或语速问题跨多个单元反复出现并可听出流畅度受损，应在B档体现该影响。高分须有多个时段稳定清楚、流畅的正向证据。互动：礼貌套语和基本交流意图支持合格判断；只有多个片段中具体、自然、亲切且尊重的口头表现，才支持A档。等待时长和提问数量仍不直接加减分。不设档内数字子区间。"
+  },
+  "acoustic_features": {
+    "description": "实验输入使用facts中实际存在的音频片段、转写派生指标和提问等待信息；本版不假设未生成的rate_stability或pitch_var波形指标。",
+    "fields": [
+      {
+        "name": "characters_per_minute",
+        "label_zh": "语速（字/分）",
+        "priority": "P0",
+        "role": "辅助定位语速可能偏快或偏慢的片段；须结合听感和实际影响，不作为单独分档门槛"
+      },
+      {
+        "name": "filler_density_per_100",
+        "label_zh": "赘词密度（次/100字）",
+        "priority": "P0",
+        "role": "辅助定位可能存在的非流畅片段；须结合音频与语境核实。自然的语气词或句末助词不自动算作表达缺陷，不作为单独分档门槛"
+      },
+      {
+        "name": "filler_count",
+        "label_zh": "赘词次数",
+        "priority": "P0",
+        "role": "仅统计影响语流的非流畅填充；结合音频、语境、有效语句和持续影响判断，不单独扣分"
+      },
+      {
+        "name": "question_wait_max_sec",
+        "label_zh": "提问后最大留白（秒）",
+        "priority": "P2",
+        "weight": "deemphasized",
+        "role": "只作节奏背景信息；留白长短本身不作为正面或负面评分证据"
+      },
+      {
+        "name": "question_wait_count_1_5_to_5s",
+        "label_zh": "提问后 1.5–5s 有效留白次数",
+        "priority": "P2",
+        "weight": "deemphasized",
+        "role": "只作节奏背景信息；次数多少或为0均不直接加减分"
+      }
+    ],
+    "affinity_reference_thresholds": {
+      "question_wait": {
+        "helpful_range_sec": [
+          1.5,
+          5
+        ],
+        "role": "context_only",
+        "note": "仅作为理解课堂节奏的背景信息；不因留白落在或未落在该范围而加分或扣分。"
+      }
+    },
+    "metric_use_policy": [
+      "赘词密度和语速指标用于定位需要听辨复核的片段，不设自动A/B/C数值门槛。",
+      "自然使用的语气词、句末助词或具有语义功能的口头表达不自动视为赘词；需结合上下文和音频确认其是否造成重复、卡顿或听感负担。",
+      "判定表达问题时，结合问题是否跨多个单元反复出现、是否造成语流中断或听辨负担，以及其他时段的稳定表现。",
+      "转写中的重复可能来自考生口误，也可能来自识别误差；有疑问时以音频为准，不能确认时说明不确定。"
+    ]
+  },
+  "modules": [
+    {
+      "module_id": "verbal_expression",
+      "module_name": "言语表达",
+      "max_score": 15,
+      "dimensions": [
+        {
+          "dimension_id": "verbal_clarity_accuracy_speed_8",
+          "dimension_name": "语言清晰，表达准确，语速适宜",
+          "max_score": 8,
+          "primary_modalities": [
+            "audio",
+            "transcript"
+          ],
+          "uses_acoustic_features": [
+            "characters_per_minute",
+            "filler_density_per_100",
+            "filler_count",
+            "filler_per_minute",
+            "pause_count_ge_0_5s",
+            "max_pause"
+          ],
+          "observable_indicators": [
+            "吐字、发音是否清楚，是否影响听辨",
+            "用词和句式是否清楚恰当，表达是否流畅、有层次",
+            "语速是否适宜、是否稳定，音量是否清楚",
+            "赘词、重复、停顿或口误是否反复出现并影响听感或理解；赘词密度按转写字数和赘词次数计算，仅作辅助线索",
+            "语调是否自然、有感染力",
+            "只评价语言表达形式，不判断历史事实或教学内容的正误"
+          ],
+          "performance_levels": [
+            {
+              "level": "A",
+              "label_zh": "优秀",
+              "score_range": [
+                6.0,
+                8.0
+              ],
+              "description": "言语清晰，表达流利，发音标准，声音清楚，层次分明，语速适宜，语调自然。须有多个时段稳定清楚、流畅或有层次的正向表现支持，不能只因没有明显错误或主要内容可理解就进入A档。少量不影响表达的口头语、短暂停顿或个别轻微口误不妨碍进入本档。",
+              "acoustic_hints": {
+                "filler_density_per_100": "通常较低，可作辅助参考，不作为单独门槛",
+                "rate_stability": "整体稳定，以听感为主"
+              }
+            },
+            {
+              "level": "B",
+              "label_zh": "合格",
+              "score_range": [
+                3.0,
+                5.9
+              ],
+              "description": "言语整体比较清晰，表达基本流畅，发音和语速大体适宜，能够有效传达内容。可有口头语、重复、停顿或局部不够顺畅。若问题跨多个单元反复出现并能听出流畅度或听感受损，即使主要内容仍可理解，也应在本档体现该影响；较高分须有多个时段稳定清楚、流畅的正向表现支持。",
+              "acoustic_hints": {
+                "filler_density_per_100": "结合频率及实际影响判断",
+                "rate_stability": "基本稳定或局部波动"
+              }
+            },
+            {
+              "level": "C",
+              "label_zh": "待改进",
+              "score_range": [
+                0.0,
+                2.9
+              ],
+              "description": "吐字或表达持续不清，表达缺乏流畅性或层次，语速明显失当，或赘词、重复、卡顿反复出现并实际影响听感或理解。须有持续或反复影响表达的证据；单一指标偏高、单次口误或短暂停顿不能单独判入C档。",
+              "acoustic_hints": {
+                "filler_density_per_100": "偏高时提示复核，不自动判C",
+                "characters_per_minute": "语速失当时可作参考，不自动判C"
+              }
+            }
+          ],
+          "hard_rules": []
+        },
+        {
+          "dimension_id": "verbal_interaction_affinity_7",
+          "dimension_name": "善于倾听、交流，有亲和力",
+          "max_score": 7,
+          "primary_modalities": [
+            "audio",
+            "transcript"
+          ],
+          "uses_acoustic_features": [
+            "question_count",
+            "question_waits",
+            "question_wait_max_sec",
+            "question_wait_count_1_5_to_5s"
+          ],
+          "observable_indicators": [
+            "口头表达是否呈现出清楚、自然的交流意图",
+            "提问、模拟回应和课堂衔接的语言是否自然连贯",
+            "语气态度是否平和、亲切，措辞是否尊重",
+            "语调是否自然，是否呈现亲和力和交流感",
+            "不评价反馈内容是否具体、是否纠正理解或是否推进教学"
+          ],
+          "weighting_notes": [
+            "本维只依据音频、转写和客观声学指标；站姿、眼神、手势、环视和身体姿态均属于Agent3，不得作为本维证据或评分理由。",
+            "评价口头交流方式，包括语气态度、措辞是否尊重、表达是否自然亲和、提问与模拟回应之间是否有连贯的交流感。",
+            "反馈内容是否具体、是否纠正学生理解、是否推动教学目标达成由Agent8评价；Agent4不因反馈教学质量重复扣分。",
+            "无生试讲中不要求出现真实学生声音或固定时长的等待。提问后的留白长短本身不作为正面或负面证据，也不因留白少、自答较快而降低分数。",
+            "考生以自问自答衔接教学较常见。本维观察这种口头衔接是否自然、得体、具有交流感，不以出现自答本身判为假互动。",
+            "不设置提问或模拟回应次数门槛。只有当口头表达反复显得机械、生硬或缺少交流意图，并有具体语言证据支持时，才作为负面证据。",
+            "礼貌用语、提问形式、模拟回应或单次鼓励性措辞本身不能证明亲和力突出；A档须有多个片段支持自然、亲切、尊重的口头表达，并能指出具体的语气、措辞或衔接表现。没有冷淡或不尊重表现只能说明未见明显负面问题，不足以单独进入A档。",
+            "不得将亲和力推断为真实学生是否喜欢教师；只评价可听见的表达方式。"
+          ],
+          "performance_levels": [
+            {
+              "level": "A",
+              "label_zh": "优秀",
+              "score_range": [
+                5.0,
+                7.0
+              ],
+              "description": "口头交流自然、连贯，语气亲切平和，措辞得体尊重，能够体现明显的交流感与亲和力。须有多个片段中具体的语气、措辞或自然衔接表现支持。礼貌套语、提问、模拟回应、单次鼓励性用语或未出现冷淡表现均不足以单独进入A档。"
+            },
+            {
+              "level": "B",
+              "label_zh": "合格",
+              "score_range": [
+                3.0,
+                4.9
+              ],
+              "description": "整体态度平和、表达得体，基本交流意图可以辨认。礼貌、规范的课堂用语和常规提问可支持合格判断；若表达主要依靠程式化套语、自然亲切的正向语言证据不足，不应仅因没有冷淡或不尊重表现而评入A档。"
+            },
+            {
+              "level": "C",
+              "label_zh": "待改进",
+              "score_range": [
+                0.0,
+                2.9
+              ],
+              "description": "口头交流方式持续生硬、冷淡或不够尊重，亲和力不足；或课堂衔接长期机械，难以辨认交流意图。须依据整场表现和反复出现的负面语言证据判断，不得仅因留白偏短、出现自问自答或少数程式化表达判入C档。"
+            }
+          ],
+          "hard_rules": []
+        }
+      ]
+    }
+  ],
+  "final_output_contract": {
+    "description": "终评 JSON 字段约定（程序与模型共同遵守）",
+    "scores": {
+      "verbal_clarity_accuracy_speed_8": "number",
+      "verbal_interaction_affinity_7": "number",
+      "total_score": "number"
+    },
+    "dimension_result_fields": [
+      "dimension_name",
+      "score",
+      "max_score",
+      "level",
+      "overall_assessment",
+      "strengths",
+      "issues",
+      "hard_rule_triggers"
+    ],
+    "strength_or_issue_item": {
+      "start": "number (seconds, absolute in source video)",
+      "end": "number",
+      "description": "string"
+    },
+    "level_alignment_rule": "band必须与该维度的score_range一致。",
+    "dimension_evidence_rule": "comment应结合strengths与issues说明档位和档内分数依据；不得使用缺失证据、单一声学指标、等待时长或‘没有负面表现’作为高分或扣分的单独理由。"
+  }
+}

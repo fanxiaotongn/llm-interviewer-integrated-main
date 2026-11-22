@@ -1,0 +1,352 @@
+{
+  "rubric_id": "teacher_qualification_appearance_verbal_v3",
+  "rubric_name": "教资面试仪态仪表与言语表达评分标准（v3）",
+  "rubric_version": "v3.0-draft",
+  "total_score": 20,
+  "modules_max": {
+    "appearance_manner": 5,
+    "verbal_expression": 15
+  },
+  "scoring_policy": {
+    "score_step": null,
+    "score_precision": 1,
+    "selection_order": "choose_level_then_score_inside_range",
+    "note": "不强制 0.25/0.5 步进网格。先选 A/B/C 档，再在该档分值区间内按具体表现连续给分，保留 1 位小数。",
+    "reason_format": {
+      "required_fields": [
+        "overall_assessment",
+        "strengths",
+        "issues"
+      ],
+      "description": "每个维度必须输出：整体表现评价 + 好的时间段 + 不好的时间段；禁止只用单条扣分证据代替整段理由。"
+    },
+    "no_student_teaching_note": "本场景为无生试讲。提问后留白（wait）仅作参考加分项，不作互动维硬门槛；不因留白少/为 0 自动判 C。"
+  },
+  "acoustic_features": {
+    "description": "本地先计算，写入事件 audio_features 与全局汇总后，再提供给观察/终评模型。",
+    "fields": [
+      {
+        "name": "characters_per_minute",
+        "label_zh": "语速（字/分）",
+        "priority": "P0"
+      },
+      {
+        "name": "filler_density_per_100",
+        "label_zh": "赘词密度（次/100字）",
+        "priority": "P0"
+      },
+      {
+        "name": "filler_count",
+        "label_zh": "赘词次数",
+        "priority": "P0"
+      },
+      {
+        "name": "rate_stability",
+        "label_zh": "语速稳定性（分窗语速离散度，越小越稳）",
+        "priority": "P1"
+      },
+      {
+        "name": "pitch_var",
+        "label_zh": "语调起伏",
+        "priority": "P1"
+      },
+      {
+        "name": "question_wait_max_sec",
+        "label_zh": "提问后最大留白（秒）",
+        "priority": "P2",
+        "weight": "deemphasized"
+      },
+      {
+        "name": "question_wait_count_1_5_to_5s",
+        "label_zh": "提问后 1.5–5s 有效留白次数",
+        "priority": "P2",
+        "weight": "deemphasized"
+      }
+    ],
+    "clarity_reference_thresholds": {
+      "filler_density_per_100": {
+        "A_max_exclusive": 0.5,
+        "B_range": [0.5, 3.0],
+        "C_min_exclusive": 3.0
+      },
+      "characters_per_minute": {
+        "C_too_fast_above": 201,
+        "note": "阈值可按标定微调；作参考信号，需结合听感与表达质量。"
+      },
+      "rate_stability": {
+        "note": "实现时用滑窗 CPM 标准差/变异系数映射档感；数值标定后写入。"
+      }
+    },
+    "affinity_reference_thresholds": {
+      "pitch_var": {
+        "A_above": 1.0,
+        "B_range": [0.5, 1.0],
+        "C_below": 0.5,
+        "note": "辅助亲和力判断；无生试讲噪声下需鲁棒提取。"
+      },
+      "question_wait": {
+        "helpful_range_sec": [1.5, 5.0],
+        "role": "optional_bonus_only",
+        "note": "留白降权：有则加分参考，无则不自动降档。"
+      }
+    }
+  },
+  "modules": [
+    {
+      "module_id": "appearance_manner",
+      "module_name": "仪态仪表",
+      "max_score": 5,
+      "dimensions": [
+        {
+          "dimension_id": "appearance_dress_2",
+          "dimension_name": "仪表得体与职业形象",
+          "max_score": 2,
+          "primary_modalities": ["video", "keyframes"],
+          "observable_indicators": [
+            "衣着是否整洁、得体",
+            "仪容是否大方、整洁",
+            "整体形象是否符合教师职业规范",
+            "是否展现自信气质与职业感"
+          ],
+          "performance_levels": [
+            {
+              "level": "A",
+              "label_zh": "优秀",
+              "score_range": [1.6, 2.0],
+              "description": "考生着装非常得体、仪容整洁大方，展现出优秀的职业形象和自信气质，完全符合教师职业规范，无明显瑕疵。"
+            },
+            {
+              "level": "B",
+              "label_zh": "合格",
+              "score_range": [1.2, 1.5],
+              "description": "考生着装基本得体，仪容基本整洁，整体形象基本符合教师要求。"
+            },
+            {
+              "level": "C",
+              "label_zh": "待改进",
+              "score_range": [0.0, 1.1],
+              "description": "考生着装或仪容存在明显问题，不符合教师职业形象要求。例如：着装过于随意、不正式；仪容不整、邋遢；完全不符合教师职业形象。"
+            }
+          ],
+          "hard_rules": [
+            {
+              "rule_id": "appearance_major_inappropriate",
+              "condition": "出现明显不适合教师面试场景的衣着、仪容或形象问题。",
+              "effect": "本维度应进入 C 档。"
+            },
+            {
+              "rule_id": "dress_cap_basic_only",
+              "condition": "正面证据仅限于整洁、正装或休闲得体等基础合格描述，未体现明显优于一般考生的气质/精神面貌细节。",
+              "effect": "appearance_dress_2 最高 1.5 分，不得进入 A 档。"
+            }
+          ]
+        },
+        {
+          "dimension_id": "appearance_behavior_3",
+          "dimension_name": "教态举止与肢体表达",
+          "max_score": 3,
+          "primary_modalities": ["video", "keyframes"],
+          "observable_indicators": [
+            "站姿是否稳健挺拔",
+            "表情是否自然亲和",
+            "眼神交流是否充分",
+            "手势是否恰当自如、服务教学",
+            "是否明显紧张、拘谨、晃动或多余动作"
+          ],
+          "performance_levels": [
+            {
+              "level": "A",
+              "label_zh": "优秀",
+              "score_range": [2.4, 3.0],
+              "description": "考生站姿稳健挺拔，表情自然亲和，眼神交流充分到位，手势运用恰当自如，行为举止稳重端庄，无明显紧张或多余动作，展现出优秀的教学气场。"
+            },
+            {
+              "level": "B",
+              "label_zh": "合格",
+              "score_range": [1.8, 2.3],
+              "description": "考生教态基本自然，表情和眼神有一定交流感，手势无明显问题，整体表现基本符合教学要求。"
+            },
+            {
+              "level": "C",
+              "label_zh": "待改进",
+              "score_range": [0.0, 1.7],
+              "description": "考生存在明显的教态问题。例如：站姿不稳、频繁晃动；表情僵硬、缺乏亲和力；几乎无眼神交流；手势紧张、动作频繁；明显紧张、拘谨。"
+            }
+          ],
+          "hard_rules": [
+            {
+              "rule_id": "behavior_disruptive_persistent",
+              "condition": "持续晃动/僵硬/无眼神交流/紧张拘谨，明显破坏教学观感与交流感。",
+              "effect": "本维度应进入 C 档。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module_id": "verbal_expression",
+      "module_name": "言语表达",
+      "max_score": 15,
+      "dimensions": [
+        {
+          "dimension_id": "verbal_clarity_accuracy_speed_8",
+          "dimension_name": "语言清晰，表达准确，语速适宜",
+          "max_score": 8,
+          "primary_modalities": ["audio", "transcript"],
+          "uses_acoustic_features": [
+            "filler_density_per_100",
+            "characters_per_minute",
+            "rate_stability",
+            "filler_count"
+          ],
+          "observable_indicators": [
+            "普通话与吐字是否清晰利落",
+            "表达是否精准流畅、有条理",
+            "语速是否适宜、是否稳定",
+            "赘词/重复/长时犹豫是否影响听感",
+            "专业术语与核心史实是否准确"
+          ],
+          "performance_levels": [
+            {
+              "level": "A",
+              "label_zh": "优秀",
+              "score_range": [6.0, 8.0],
+              "description": "言语清晰，讲话流利，发音标准，声音饱满，层次分明，语速适宜，有感染力。进 A 须有可指出的正向优势（如节奏稳、层次清楚、听感有感染力），不是「没什么大错」即可；允许极少量不影响理解的口头禅。无原则性史实口误。",
+              "acoustic_hints": {
+                "filler_density_per_100": "宜偏低，不作为唯一门槛",
+                "rate_stability": "整体稳定，听感流畅"
+              }
+            },
+            {
+              "level": "B",
+              "label_zh": "合格",
+              "score_range": [3.0, 6.0],
+              "description": "言语比较清晰，讲话比较流利，发音比较标准，声音响亮，层次比较分明，语速适宜，有一定感染力。整体能有效传达教学内容；可有轻度口头禅、偶发重复或小口误，但无重大史实原则性错误。优势不明显、瑕疵也不严重时落本档。",
+              "acoustic_hints": {
+                "filler_density_per_100": "中等可接受",
+                "rate_stability": "基本稳定"
+              }
+            },
+            {
+              "level": "C",
+              "label_zh": "待改进",
+              "score_range": [0.0, 3.0],
+              "description": "言语不够清晰，表达不够准确，讲话不够流利；层次不够分明，语速失当（过快/过慢/明显不稳），感染力不够；或赘词密集、频繁卡顿打结，或出现严重史实口误。须有持续影响听感或理解的负向证据，不得因单次小磕绊判 C。",
+              "acoustic_hints": {
+                "filler_density_per_100": "明显偏高可作参考",
+                "characters_per_minute": "语速失当可作参考",
+                "rate_stability": "明显不稳"
+              }
+            }
+          ],
+          "hard_rules": [
+            {
+              "rule_id": "serious_factual_error_cap",
+              "condition": "出现严重历史史实/知识原则性错误（如关键年份混淆、人物张冠李戴等）。",
+              "effect": "本维度最高 4.0 分（通常落入 C 档上限附近或 B 档底部，不得进入 A）。"
+            }
+          ]
+        },
+        {
+          "dimension_id": "verbal_interaction_affinity_7",
+          "dimension_name": "善于倾听、交流，有亲和力",
+          "max_score": 7,
+          "primary_modalities": ["audio", "transcript"],
+          "uses_acoustic_features": [
+            "pitch_var",
+            "question_wait_max_sec",
+            "question_wait_count_1_5_to_5s"
+          ],
+          "observable_indicators": [
+            "是否具备提问—回应—反馈的言语流程（以转写话术为准）",
+            "反馈是否具体、能承接或推进教学（非全程万能夸奖）",
+            "交流意图是否可辨认；假互动是否反复并削弱双向交流过程",
+            "语调是否有起伏与亲和感（听感/pitch_var，不作视觉判断）",
+            "提问后留白是否合适（仅加分参考，不作硬门槛）"
+          ],
+          "weighting_notes": [
+            "本维只依据音频+转写+物理指标；站姿/眼神/手势/环视/教态体态一律归 appearance_behavior_3，不得写入本维证据或档位理由。",
+            "档位对齐官方「善于 / 比较善于 / 不善于」：A 须有可指出的交流与亲和力优势；B 为比较善于且意图可辨；C 为不善于或缺乏亲和力。",
+            "判定优先看交流是否成立、反馈是否有效；反馈话术质量与交流意图权重大于留白长短。",
+            "无生试讲中考生常以自答衔接教学：若转写仍能体现提问与反馈功能，应将留白偏短、自答较快作为节奏问题记录，并与反馈质量综合判断，不得仅据此否定合格档或判入待改进档。",
+            "留白 1.5–5s：有则作为加分参考；没有或偏少，不单独导致 C 档。"
+          ],
+          "performance_levels": [
+            {
+              "level": "A",
+              "label_zh": "优秀",
+              "score_range": [5.0, 7.0],
+              "description": "善于倾听与交流：提问—回应—反馈清楚，反馈多次能承接或推进内容（非偶然一句），语调自然有交流感与亲和力。进 A 须有可指出的正向交流优势，不是「有提问流程」即可；留白合适可加分但非必要条件。不得以眼神/手势/教态为依据。"
+            },
+            {
+              "level": "B",
+              "label_zh": "合格",
+              "score_range": [3.0, 5.0],
+              "description": "比较善于倾听与交流：能完成提问—反馈流程，态度平和，有一定亲和力；反馈可有简略或偶发万能词，但交流意图可辨认。无生试讲中自答衔接常见，若仍有提问与反馈功能，应将留白偏短、自答较快作为节奏问题与反馈质量综合判断，不单独否定本档。不得以眼神/手势/教态为依据。"
+            },
+            {
+              "level": "C",
+              "label_zh": "待改进",
+              "score_range": [0.0, 3.0],
+              "description": "不善于倾听和交流，缺乏亲和力：缺少有效提问—反馈链条，或反馈长期空洞、与内容脱节，或假互动反复以致难以形成可辨认的交流过程。须依据整体负向证据；不得仅因留白偏短、少量自答较快、语调一般或缺少视觉交流感判入本档。"
+            }
+          ],
+          "hard_rules": [
+            {
+              "rule_id": "repeated_fake_interaction",
+              "condition": "假互动反复出现（建议 ≥3 次）或贯穿全程。",
+              "effect": "本维度不得进入 A 档。"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "final_output_contract": {
+    "description": "终评 JSON 字段约定（程序与模型共同遵守）",
+    "scores": {
+      "appearance_dress_2": "number",
+      "appearance_behavior_3": "number",
+      "verbal_clarity_accuracy_speed_8": "number",
+      "verbal_interaction_affinity_7": "number",
+      "total_score": "number"
+    },
+    "dimension_result_fields": [
+      "dimension_name",
+      "score",
+      "max_score",
+      "level",
+      "overall_assessment",
+      "strengths",
+      "issues",
+      "hard_rule_triggers"
+    ],
+    "strength_or_issue_item": {
+      "start": "number (seconds, absolute in source video)",
+      "end": "number",
+      "description": "string"
+    },
+    "example_dimension_result": {
+      "dimension_name": "教态举止与肢体表达",
+      "score": 2.1,
+      "max_score": 3.0,
+      "level": "B",
+      "overall_assessment": "整场教态总体稳定，多数时间面向学生；局部操作白板时出现短暂背身，尚未持续破坏交流感。",
+      "strengths": [
+        {
+          "start": 54.6,
+          "end": 148.5,
+          "description": "讲授段站姿稳定，手势配合讲解。"
+        }
+      ],
+      "issues": [
+        {
+          "start": 386.0,
+          "end": 391.0,
+          "description": "操作白板时完全背学生约5秒。"
+        }
+      ],
+      "hard_rule_triggers": []
+    }
+  }
+}

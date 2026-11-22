@@ -1,0 +1,197 @@
+{
+  "agent": "agent3_appearance",
+  "rubric_id": "teacher_qualification_appearance_v3",
+  "rubric_name": "教资面试仪态仪表评分标准（v3）",
+  "rubric_version": "agent3_v3.4_final",
+  "source_rubric_id": "teacher_qualification_appearance_verbal_v3",
+  "max_score": 5,
+  "scoring_policy": {
+    "score_step": null,
+    "score_precision": 1,
+    "selection_order": "choose_level_then_score_inside_range",
+    "note": "先依据A、B、C档描述确定档位，再根据正负证据的具体性、出现范围和实际影响确定档内分数；不得仅因缺少更高档表现或证据不足而扣分。同时，不得仅因没有明显问题就把分数推至B档上沿或A档；较高分须有明确正向表现证据。A档只用于持续、明确且突出的表现，C档只用于明显严重且持续影响教师面试形象的表现。通常符合基本要求的考生进入B档。不另设档内数字子区间，保留一位小数。",
+    "score_level_alignment": "输出档位必须与对应分数区间一致；不一致时应重新核对评分，不能保留矛盾结果。",
+    "reason_format": {
+      "required_fields": [
+        "overall_assessment",
+        "strengths",
+        "issues"
+      ],
+      "description": "每个维度说明整体表现、支持判断的正面与负面证据，以及这些证据为何支持当前分数。证据不足写为判断限制，不得写成考生表现不足。"
+    },
+    "evidence_boundaries": [
+      "仪表得体维度主要依据画面可见的衣着、仪容整洁程度及其与教师面试场景的适配性；不得依据性别刻板印象、体型、年龄、服饰价格、是否化妆或个人风格偏好扣分。普通休闲或朴素着装若整洁且适合面试，不自动判为C档，也不因未穿正装单独扣分。",
+      "教态举止维度中的稳定性、面向交流状态、手势和持续紧张程度需要连续视频支持。仅有关键帧时，只能描述截图中直接可见的瞬时状态；不得据关键帧推断全程稳定、频繁晃动或持续缺少眼神交流。证据不足以判断时应标记insufficient，不把证据缺失当成负面表现。",
+      "单个瞬间的小动作、短暂背身或一次表情变化不单独决定档位；结合持续时间、出现频率、教学情境和对交流观感的实际影响判断。",
+      "缺少A档优势证据可以作为不进入A档的理由，但不能单独作为降低分数的负面证据；反过来，没有明显负面表现也不能单独作为提高分数的正面依据。较高分须有可观察到的积极表现支持。"
+    ],
+    "score_location_rule": "若证据只支持衣着仪容整洁合适、教态基本自然稳定等一般合格表现，分数应落在B档的常规位置，不自动靠近上沿。只有能指出超出基本要求且有视频支持的具体正向表现，才可提高档内位置；具体不足按其持续性和影响反映在分数中。不设固定数字切点；证据不足不是负面表现，也不能据此推断额外优势。"
+  },
+  "modules": [
+    {
+      "module_id": "appearance_manner",
+      "module_name": "仪态仪表",
+      "max_score": 5,
+      "dimensions": [
+        {
+          "dimension_id": "appearance_dress_2",
+          "dimension_name": "仪表得体与职业形象",
+          "max_score": 2,
+          "primary_modalities": [
+            "video",
+            "keyframes"
+          ],
+          "observable_indicators": [
+            "衣着是否整洁、适合教师面试场景",
+            "仪容是否整洁、自然",
+            "整体形象是否得体、符合教师职业场合要求"
+          ],
+          "performance_levels": [
+            {
+              "level": "A",
+              "label_zh": "优秀",
+              "score_range": [
+                1.8,
+                2.0
+              ],
+              "description": "仅用于整体形象特别出众且有具体可见依据支持的表现，例如衣着、仪容整理均显著细致，整体呈现清楚、协调的面试形象。仅仅整洁、合适或没有明显问题不足以进入A档；服饰正式程度、价格或是否化妆不单独构成优势。"
+            },
+            {
+              "level": "B",
+              "label_zh": "合格",
+              "score_range": [
+                0.8,
+                1.7
+              ],
+              "description": "适用于大多数衣着、仪容整洁且基本适合教师面试场景的表现。仅能确认整洁合适时，按一般合格表现定位；较高分须指出超出基本要求的可见正面细节。只有存在具体、可见的不足时才相应降低；不得因服饰偏休闲、朴素或未呈现突出职业形象而扣分。"
+            },
+            {
+              "level": "C",
+              "label_zh": "待改进",
+              "score_range": [
+                0.0,
+                0.7
+              ],
+              "description": "仅用于明显严重且可见的仪表问题，例如整体明显脏乱，或着装与教师面试场景显著不相宜并实质损害职业形象。普通休闲风格、未化妆、服饰简朴或不符合个人审美，不足以单独判C。"
+            }
+          ],
+          "hard_rules": [
+            {
+              "rule_id": "appearance_c_requires_severe_observable_issue",
+              "condition": "只有在原始画面清楚呈现明显严重、足以损害教师面试职业形象的问题时，才考虑C档；一般着装风格差异或轻微瑕疵不满足该条件。",
+              "effect": "C档必须有明确可见的严重问题证据；不得由缺少A档优势证据反向推定为C档。"
+            },
+            {
+              "rule_id": "appearance_a_requires_exceptional_positive_evidence",
+              "condition": "画面中有明确、具体且整体突出的职业形象优势，而非仅仅整洁或没有明显问题。",
+              "effect": "只有满足该条件才可进入A档。"
+            }
+          ]
+        },
+        {
+          "dimension_id": "appearance_behavior_3",
+          "dimension_name": "教态举止与肢体表达",
+          "max_score": 3,
+          "primary_modalities": [
+            "video",
+            "keyframes"
+          ],
+          "observable_indicators": [
+            "站姿和身体状态是否自然、稳定",
+            "面部表情是否自然并与讲授状态协调",
+            "面向模拟学生或镜头的交流状态是否自然；需由视频支持",
+            "手势是否自然并与讲授相协调",
+            "是否有持续、明显影响教学观感的紧张、僵硬、晃动或多余动作"
+          ],
+          "performance_levels": [
+            {
+              "level": "A",
+              "label_zh": "优秀",
+              "score_range": [
+                2.7,
+                3.0
+              ],
+              "description": "仅用于整场表现特别突出且有多个分散时段连续视频证据支持的情况：站姿和动作自然稳定，表情、面向交流状态及手势协调，并能指出明显优于一般合格表现的具体教态优点。仅仅没有紧张、僵硬或多余动作不足以进入A档；关键帧不能支持A档的持续表现判断。"
+            },
+            {
+              "level": "B",
+              "label_zh": "合格",
+              "score_range": [
+                1.0,
+                2.6
+              ],
+              "description": "适用于整体符合试讲要求、未出现严重持续性教态问题的表现。仅能确认站姿基本稳定、表情自然或没有明显不协调时，按一般合格表现定位；较高分须由多个视频时段中可指出的自然、协调或从容表现支持。手势较少、性格安静或证据覆盖不足不构成负面表现，也不能作为额外优势。"
+            },
+            {
+              "level": "C",
+              "label_zh": "待改进",
+              "score_range": [
+                0.0,
+                0.9
+              ],
+              "description": "仅用于明显严重、持续或反复出现且实质损害教学交流观感的教态问题，例如持续大幅晃动、长时间僵硬或显著紧张，或持续回避交流并伴随明显不自然表现。一次短暂背身、单个动作或关键帧中的瞬时姿势不足以判C。"
+            }
+          ],
+          "hard_rules": [
+            {
+              "rule_id": "behavior_c_requires_persistent_video_evidence",
+              "condition": "C档所依据的问题须由连续视频确认具有明显持续性或反复性，并实质影响教学交流观感。",
+              "effect": "仅有关键帧或单个瞬间时不得据此判定持续性问题或进入C档。"
+            },
+            {
+              "rule_id": "behavior_a_requires_sustained_positive_evidence",
+              "condition": "视频在多个时段均显示自然、稳定、协调的表现，并有明确正面依据。",
+              "effect": "只有持续的正面表现证据才可进入A档。"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "final_output_contract": {
+    "description": "终评 JSON 字段约定（程序与模型共同遵守）",
+    "scores": {
+      "appearance_dress_2": "number",
+      "appearance_behavior_3": "number",
+      "total_score": "number"
+    },
+    "dimension_result_fields": [
+      "dimension_name",
+      "score",
+      "max_score",
+      "level",
+      "overall_assessment",
+      "strengths",
+      "issues",
+      "hard_rule_triggers"
+    ],
+    "level_alignment_rule": "level必须与该维度的score_range一致。",
+    "strength_or_issue_item": {
+      "start": "number (seconds, absolute in source video)",
+      "end": "number",
+      "description": "string"
+    },
+    "example_dimension_result": {
+      "dimension_name": "教态举止与肢体表达",
+      "score": 2.1,
+      "max_score": 3,
+      "level": "B",
+      "overall_assessment": "整场教态总体稳定，多数时间面向学生；局部操作白板时出现短暂背身，尚未持续破坏交流感。",
+      "strengths": [
+        {
+          "start": 54.6,
+          "end": 148.5,
+          "description": "讲授段站姿稳定，手势配合讲解。"
+        }
+      ],
+      "issues": [
+        {
+          "start": 386,
+          "end": 391,
+          "description": "操作白板时完全背学生约5秒。"
+        }
+      ],
+      "hard_rule_triggers": []
+    }
+  }
+}

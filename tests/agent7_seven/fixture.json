@@ -1,0 +1,306 @@
+{
+  "context": {
+    "question": {
+      "title": "制度发展",
+      "text": "制度建立、发展及其影响。",
+      "requirements": [
+        {
+          "id": "R01",
+          "text": "讲述制度发展过程"
+        },
+        {
+          "id": "R02",
+          "text": "设计课堂活动"
+        }
+      ],
+      "sidebar": {}
+    },
+    "teaching": [
+      {
+        "id": "T0001",
+        "start": 20,
+        "end": 30,
+        "text": "先建立制度，后来又增加一种办法。",
+        "role": "candidate",
+        "source_index": 0,
+        "speaker": "speaker_a"
+      }
+    ],
+    "defense": [
+      {
+        "id": "D0001",
+        "start": 620,
+        "end": 625,
+        "text": "请解释制度如何变化。",
+        "role": "interviewer",
+        "speaker": "b",
+        "source_index": 1
+      },
+      {
+        "id": "D0002",
+        "start": 625,
+        "end": 635,
+        "text": "先建立制度，后来又增加一种办法。",
+        "role": "candidate",
+        "speaker": "a",
+        "source_index": 2
+      }
+    ],
+    "candidate_id": "synthetic",
+    "teaching_stage": {
+      "start": 10,
+      "end": 610,
+      "duration": 600
+    },
+    "events": [],
+    "input_limitations": []
+  },
+  "c1_task": {
+    "goals": [
+      {
+        "id": "G01",
+        "requirement_ids": [
+          "R01"
+        ],
+        "description": "制度发展",
+        "required_function": "说明制度建立与发展",
+        "parts": [
+          {
+            "id": "P01",
+            "description": "建立与发展",
+            "importance": "core",
+            "nature": "stage",
+            "source_zone": "body",
+            "necessity": "建立过程主线",
+            "acceptable_alternatives": "同义概括",
+            "explicit_requirement_quote": ""
+          }
+        ]
+      }
+    ],
+    "non_content_requirement_ids": [
+      "R02"
+    ],
+    "material_policy": "附栏可替代"
+  },
+  "c1_assess": {
+    "whole_transcript_checked": true,
+    "goals": [
+      {
+        "goal_id": "G01",
+        "status": "fulfilled",
+        "parts": [
+          {
+            "part_id": "P01",
+            "status": "fulfilled",
+            "segment_ids": [
+              "T0001"
+            ],
+            "equivalence_check": {
+              "direct": "按原话核查",
+              "synonym": "按原话核查",
+              "merged": "按原话核查",
+              "material": "按原话核查"
+            },
+            "meaning_scope": {
+              "covered_meanings": [
+                {
+                  "meaning": "建立制度后增加办法",
+                  "segment_ids": [
+                    "T0001"
+                  ],
+                  "quotes": [
+                    {
+                      "segment_id": "T0001",
+                      "quote": "先建立制度，后来又增加一种办法。"
+                    }
+                  ],
+                  "reason": "原句直接表达建立及增加"
+                }
+              ],
+              "uncovered_meanings": [
+                "确切年份"
+              ],
+              "missing_required_meanings": [],
+              "inference_boundary": "不能从增加推定废除或替换"
+            },
+            "reason": "必要内容已表达",
+            "evidence_audit": {
+              "status": "supported",
+              "removed_or_narrowed_claims": [],
+              "reason": "仅认可原话实际动作"
+            }
+          }
+        ],
+        "segment_ids": [
+          "T0001"
+        ],
+        "achieved_function": "建立与发展已讲",
+        "missing_function": "年份细节",
+        "loss_level": "local",
+        "decisive_part_ids": [],
+        "why_existing_evidence_insufficient": "年份简略不破坏主要目标",
+        "loss_reason": "仅辅助细节不足",
+        "transition_check": {
+          "gap_type": "none",
+          "reason": "无必要过程断裂",
+          "segment_ids": [
+            "T0001"
+          ]
+        }
+      }
+    ],
+    "overall_impact": "local_gaps",
+    "major_goal_ids": [],
+    "impact_reason": "主目标完成仅细节简略",
+    "grade": {
+      "score": 4.8,
+      "band_id": "C1_4",
+      "evidence_ids": [
+        "T0001"
+      ],
+      "basis": "主要目标已讲",
+      "limitation": "细节简略",
+      "why_not_lower": "必要动作原话支持",
+      "why_not_higher": "充分度仍有不足"
+    },
+    "consistency": {
+      "status": "consistent",
+      "reason": "结论与证据一致"
+    },
+    "review_changes": [
+      {
+        "target": "P01",
+        "change": "维持",
+        "reason": "独立核查原话"
+      }
+    ],
+    "defense_use": "未用答辩补回课堂",
+    "band_audit": {
+      "remaining_gap_level": "minor",
+      "content_sufficiency": "mostly",
+      "positive_evidence": [
+        {
+          "goal_id": "G01",
+          "segment_ids": [
+            "T0001"
+          ],
+          "reason": "必要过程已有原话"
+        }
+      ],
+      "gap_reason": "只缺非必要年份",
+      "why_above_adjacent_lower_band": "非实质缺口",
+      "why_not_adjacent_higher_band": "内容充分度未到最高"
+    }
+  },
+  "c1_review": {
+    "whole_transcript_checked": true,
+    "goals": [
+      {
+        "goal_id": "G01",
+        "status": "fulfilled",
+        "parts": [
+          {
+            "part_id": "P01",
+            "status": "fulfilled",
+            "segment_ids": [
+              "T0001"
+            ],
+            "equivalence_check": {
+              "direct": "按原话核查",
+              "synonym": "按原话核查",
+              "merged": "按原话核查",
+              "material": "按原话核查"
+            },
+            "meaning_scope": {
+              "covered_meanings": [
+                {
+                  "meaning": "建立制度后增加办法",
+                  "segment_ids": [
+                    "T0001"
+                  ],
+                  "quotes": [
+                    {
+                      "segment_id": "T0001",
+                      "quote": "先建立制度，后来又增加一种办法。"
+                    }
+                  ],
+                  "reason": "原句直接表达建立及增加"
+                }
+              ],
+              "uncovered_meanings": [
+                "确切年份"
+              ],
+              "missing_required_meanings": [],
+              "inference_boundary": "不能从增加推定废除或替换"
+            },
+            "reason": "必要内容已表达",
+            "evidence_audit": {
+              "status": "supported",
+              "removed_or_narrowed_claims": [],
+              "reason": "仅认可原话实际动作"
+            }
+          }
+        ],
+        "segment_ids": [
+          "T0001"
+        ],
+        "achieved_function": "建立与发展已讲",
+        "missing_function": "年份细节",
+        "loss_level": "local",
+        "decisive_part_ids": [],
+        "why_existing_evidence_insufficient": "年份简略不破坏主要目标",
+        "loss_reason": "仅辅助细节不足",
+        "transition_check": {
+          "gap_type": "none",
+          "reason": "无必要过程断裂",
+          "segment_ids": [
+            "T0001"
+          ]
+        }
+      }
+    ],
+    "overall_impact": "local_gaps",
+    "major_goal_ids": [],
+    "impact_reason": "主目标完成仅细节简略",
+    "grade": {
+      "score": 4.8,
+      "band_id": "C1_4",
+      "evidence_ids": [
+        "T0001"
+      ],
+      "basis": "主要目标已讲",
+      "limitation": "细节简略",
+      "why_not_lower": "必要动作原话支持",
+      "why_not_higher": "充分度仍有不足"
+    },
+    "consistency": {
+      "status": "consistent",
+      "reason": "结论与证据一致"
+    },
+    "review_changes": [
+      {
+        "target": "P01",
+        "change": "维持",
+        "reason": "独立核查原话"
+      }
+    ],
+    "defense_use": "未用答辩补回课堂",
+    "band_audit": {
+      "remaining_gap_level": "minor",
+      "content_sufficiency": "mostly",
+      "positive_evidence": [
+        {
+          "goal_id": "G01",
+          "segment_ids": [
+            "T0001"
+          ],
+          "reason": "必要过程已有原话"
+        }
+      ],
+      "gap_reason": "只缺非必要年份",
+      "why_above_adjacent_lower_band": "非实质缺口",
+      "why_not_adjacent_higher_band": "内容充分度未到最高"
+    }
+  }
+}

@@ -1,0 +1,9 @@
+# Complete Agent1-8 workflow, including the mandatory Agent7 textbook retrieval.
+# Direct dependencies pinned to the current development environment.
+# Python 3.10 or 3.11 recommended; this is not a transitive dependency lockfile.
+langgraph==1.2.17
+numpy==2.2.6
+Pillow==12.0.0
+librosa==0.11.0
+soundfile==0.14.0
+-r requirements-rag.txt

@@ -1,0 +1,39 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Local credentials; publish only the blank configuration template.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Private candidate inputs and generated model outputs.
+data/candidates/*
+!data/candidates/README.md
+outputs/
+*.log
+
+# Local experiments, migration backups and temporary candidate transcripts.
+/agent7_versions/
+/input_preparation/
+/migration_backups/
+/test/
+/tests/tmp*/
+/.presentation_build/
+*.rar
+*.zip
+*.7z
+
+# Local tools and caches.
+.idea/
+.vscode/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
