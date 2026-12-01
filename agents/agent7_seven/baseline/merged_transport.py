@@ -72,7 +72,7 @@ def execute(transport, rules, context, knowledge, images, stages, model_call, pe
                     continue
                 try:
                     sub = copy.deepcopy(response[part])
-                    validate_role_sources(part, sub, context)
+                    role_notes = validate_role_sources(part, sub, context)
                     available = {**stages, **accepted}
                     if part.startswith('c1_'):
                         sub, added = complete_source_indexes(sub, c1['context'])
@@ -80,9 +80,9 @@ def execute(transport, rules, context, knowledge, images, stages, model_call, pe
                         if part == 'c1_review':
                             terminal_c1(sub)
                     else:
-                        sub, added = normalize_contract(part, sub, available, knowledge)
+                        sub, added = normalize_contract(part, sub, available, knowledge, context)
                         validate(part, sub, context, knowledge, images, available, rules)
-                    notes += added
+                    notes += role_notes + added
                     accepted[part] = sub
                 except (ContractError, KeyError, TypeError, ValueError, AttributeError, IndexError) as error:
                     errors[part] = str(error)

@@ -29,7 +29,7 @@ SCHEMAS = {
     "whole_transcript_checked": True, "missing_function": "核心缺失时具体说明哪个教学功能未完成"}]}],
     "core_delivery": "absent|fragmentary|mainline|complete",
     "transformation": {"predominant": "reading|mixed|processed", "coverage": "none|isolated|some_key|most_key|comprehensive",
-        "examples": [{"segment_ids": ["T0001"], "material_ref": "QTEXT", "claim_ids": ["F01"], "kind": "verbatim|paraphrase|explanation|analysis", "reason": "实际解释内容，而非方法名"}],
+        "examples": [{"segment_ids": ["T0001"], "material_ref": "allowed material ID or null", "claim_ids": ["F01"], "kind": "verbatim|paraphrase|explanation|analysis", "reason": "实际解释内容，而非方法名；无可引用材料时填null"}],
         "core_task_analysis": [{"task_id":"CT01", "mode":"reading|mixed|processed|unimplemented", "segment_ids":[], "reason":"该任务的实质加工覆盖；未讲不直接算照读"}], "reason": ""},
     "interaction": {"response_handling": "none|formulaic|simple|substantive", "question_segment_ids": [], "feedback_segment_ids": [],
         "chains":[{"question_segment_ids":[], "answer_segment_ids":[], "feedback_segment_ids":[], "function":"none|formulaic|simple|explanation|followup|correction|synthesis", "reason":"实际推进了什么"}], "reason": ""},

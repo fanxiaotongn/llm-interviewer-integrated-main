@@ -3,19 +3,40 @@ import copy
 import json
 from .clients import call_model
 from .inputs import reference_index
-from .prompts import build_prompt, build_merged_prompt, merged_parts
+from .prompts import BOARD_RULES, build_prompt, build_merged_prompt, merged_parts
 from .validation import ContractError, selected_band, validate, qualified_missing
 from .contracts import SCHEMAS
 
-def normalize_contract(stage, value, stages, knowledge):
+def normalize_contract(stage, value, stages, knowledge, context=None):
     """Non-scoring compatibility fixes. Preserve raw output and list every operation.
 
     Source-only support is downgraded to uncertainty, never promoted to fact truth.
     Confirmed errors without textbook evidence still fail closed.
     """
     from .verdict_transport import canonicalize
-    result, notes = canonicalize(stage, value)
+    value = copy.deepcopy(value)
     refs={r['ref_id'] for r in knowledge['references']}|{'QTEXT','QSIDEBAR'}
+    notes=[]
+    if stage in ('fact_verify','defense_review'):
+        for row in value.get('verdicts',[]):
+            if row.get('status') in ('supported','confirmed_error') and not row.get('reference_ids'):
+                row['status'] = 'uncertain'
+                row['evidence_relation'] = 'insufficient'
+                row['reason'] += '【来源校验：没有可核验教材来源编号，降为待核实，不作为已证实支持或错误。】'
+                notes.append({'type':'unreferenced_fact_verdict_downgraded','claim_id':row.get('claim_id'),
+                              'new_status':'uncertain','scores_changed':False})
+    result, canonical_notes = canonicalize(stage, value)
+    notes.extend(canonical_notes)
+    if stage == 'board' and isinstance(result.get('grade'), dict):
+        grade = result['grade']
+        score = grade.get('score')
+        if type(score) in (int, float) and grade.get('band_id') is not None:
+            expected_band = selected_band(BOARD_RULES, 'B', score)['id']
+            if grade.get('band_id') != expected_band:
+                notes.append({'type': 'align_board_band_to_published_score_range',
+                              'before': grade.get('band_id'), 'after': expected_band,
+                              'score': score, 'scores_changed': False})
+                grade['band_id'] = expected_band
     if stage=='task':
         routes={'activity':'O','summary':'O','duration':'O','questions':'I','introduction':'A','board':'B'}
         for row in result.get('performance_requirements',[]):
@@ -27,6 +48,20 @@ def normalize_contract(stage, value, stages, knowledge):
     if stage == 'teaching':
         tasks = stages['task']['content_tasks']
         known = {task['id'] for task in tasks}
+        sidebar = (context or {}).get('question', {}).get('sidebar', {})
+        if isinstance(sidebar, dict) and str(sidebar.get('text') or '').strip():
+            for example in result.get('transformation', {}).get('examples', []):
+                if example.get('material_ref') == 'SIDEBAR':
+                    example['material_ref'] = 'QSIDEBAR'
+                    notes.append({'type':'canonicalize_sidebar_reference',
+                                  'claim_ids':example.get('claim_ids',[]),
+                                  'text_or_scores_changed':False})
+        for example in result.get('transformation', {}).get('examples', []):
+            material_ref = example.get('material_ref')
+            if isinstance(material_ref, str) and material_ref not in refs:
+                example['material_ref'] = None
+                notes.append({'type':'drop_unlisted_material_reference','original_reference':material_ref,
+                              'claim_ids':example.get('claim_ids',[]),'scores_changed':False})
         aliases = {}
         for row in result.get('task_coverage', []):
             old = row.get('task_id')
@@ -108,6 +143,11 @@ def normalize_contract(stage, value, stages, knowledge):
     if stage=='decision_review':
         expected={v['claim_id'] for name in ('fact_verify','defense_review')
                   for v in stages.get(name,{}).get('verdicts',[]) if v['status']=='confirmed_error'}
+        stale_confirmed = [group for group in result.get('issue_groups', [])
+                           if group.get('status') == 'confirmed_error'
+                           and not (set(group.get('claim_ids', [])) & expected)]
+        if stale_confirmed:
+            raise ValueError('事实名单中的来源不足问题已降为uncertain；须重新计算相关C3与decision_review，不能保留confirmed_error')
         extras=[g for g in result.get('issue_groups',[]) if not (set(g.get('claim_ids',[]))&expected)
                 and g.get('status') in ('resolved','uncertain','not_error')]
         if extras:
@@ -266,6 +306,10 @@ def calculate(rules, stages):
         boundary('B','B_titles_or_labels','可见板书只有标题/标签/孤立提纲，缺乏足够实质内容')
     board_errors = [o for o in board['observations'] if o['correctness']=='incorrect' and o['scope']=='core' and not o['correction_image_ids']]
     if board_errors: boundary('B','B_core_relation_error','可见板书有未纠正的重要知识关系错误',[o['id'] for o in board_errors])
+    for adjustment in review_adjustments:
+        criterion = adjustment['criterion']
+        adjustment['final_after_boundaries'] = grades[criterion]['score']
+        adjustment['final_band_after_boundaries'] = grades[criterion]['band_id']
     caps, policy = [], rules['content_caps']
     if policy['enabled']:
         if teaching['core_delivery']=='absent': caps.append({'rule':'off_topic_or_core_not_implemented','max_score':policy['off_topic_or_core_not_implemented']})
@@ -303,18 +347,24 @@ def attach_sources(result, context, knowledge, images):
     result['citation_policy'] = '片段/教材引用由程序按ID附加未经清理的原文；proposition与reason是模型解释，非原话；来源存在不证明解释正确。'
 
 def single_execute(stage, rules, context, knowledge, images, stages, model_call, persist, calls):
-    """One bounded retry loop for a standalone stage (only the multimodal board)."""
-    system, user = build_prompt(stage, rules, context, knowledge, images, stages)
+    """Run a standalone stage with one targeted retry after contract failure."""
     history = calls.setdefault(stage, [])
-    previous = None
-    for attempt in range(1):
+    validation_error = None
+    for attempt in range(1, 3):
+        system, user = build_prompt(stage, rules, context, knowledge, images, stages)
+        if validation_error:
+            payload = json.loads(user)
+            payload['repair_errors'] = {stage: validation_error}
+            payload['repair_scope'] = ('Correct only the failed stage contract. Re-check every score/band pair '
+                                       'against the rubric and use only listed source IDs. Re-evaluate the image '
+                                       'if the previous score or citation was invalid.')
+            user = json.dumps(payload, ensure_ascii=False)
         if persist: persist('prompts', f'{stage}_{attempt+1}', {'system': system, 'user': user})
         response, usage = model_call(stage, system, user, images if stage == 'board' else None)
         entry = {'response': response, 'usage': usage, 'attempt': attempt+1}
         history.append(entry)
         try:
-            result = apply_repairs(previous, response, stage) if previous is not None else response
-            result, normalizations = normalize_contract(stage, result, stages, knowledge)
+            result, normalizations = normalize_contract(stage, response, stages, knowledge, context)
             if normalizations: entry['contract_normalizations'] = normalizations
             validate(stage, result, context, knowledge, images, stages, rules)
             entry['validation'] = 'passed'
@@ -323,7 +373,9 @@ def single_execute(stage, rules, context, knowledge, images, stages, model_call,
         except (ContractError, KeyError, TypeError, ValueError, AttributeError, IndexError) as error:
             entry.update(validation='failed', validation_error=str(error))
             if persist: persist('model_responses', f'{stage}_{attempt+1}', entry)
-            raise ContractError(f'{stage}: {error}') from error
+            validation_error = str(error)
+            if attempt == 2:
+                raise ContractError(f'{stage}: {error}') from error
     raise AssertionError('unreachable')
 
 def execute_merged(transport, rules, context, knowledge, images, stages, model_call, persist, c1, calls):

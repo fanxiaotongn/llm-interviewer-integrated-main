@@ -22,13 +22,11 @@ def run_step(command: list[str], title: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="preprocess one candidate and run the complete Agent1-8 workflow"
+        description="preprocess one candidate and run the complete evaluation workflow"
     )
     parser.add_argument("--candidate-id", required=True)
-    parser.add_argument("--reuse-semantic-raw", action="store_true", help="retry saved segmentation output without a new model call")
     parser.add_argument("--data-root", type=Path, default=Path("data/candidates"))
     parser.add_argument("--output-root", type=Path, default=Path("outputs"))
-    parser.add_argument("--identity-bundle", type=Path, help="Verified identity reuse; bind to current question and raw transcript")
     parser.add_argument("--env", type=Path, default=Path(".env"))
     parser.add_argument(
         "--skip-audio",
@@ -41,9 +39,19 @@ def main() -> int:
         help="only prepare facts.json and do not call Agent1-8",
     )
     parser.add_argument(
+        "--reuse-semantic-raw",
+        action="store_true",
+        help="reuse a saved semantic-segmentation response during preprocessing",
+    )
+    parser.add_argument(
         "--agent7-textbook-rag",
         action="store_true",
         help="enable Agent7 textbook query rewrite and Chroma hybrid retrieval",
+    )
+    parser.add_argument(
+        "--evaluate-chief",
+        action="store_true",
+        help="兼容参数，评分流程默认运行合并后的总考官",
     )
     args = parser.parse_args()
     if args.agent7_textbook_rag:
@@ -64,16 +72,19 @@ def main() -> int:
     run_step(common, "文本、教案和教学事件预处理")
 
     semantic_command = [
-        python,
-        "-m", "preprocessing.commands", "semantic-segmentation",
-        "--data-root", str(args.data_root),
-        "--output-root", str(args.output_root),
-        "--candidate-id", args.candidate_id,
-        "--env", str(args.env),
-    ]
+            python,
+            "-m", "preprocessing.commands", "semantic-segmentation",
+            "--data-root", str(args.data_root),
+            "--output-root", str(args.output_root),
+            "--candidate-id", args.candidate_id,
+            "--env", str(args.env),
+        ]
     if args.reuse_semantic_raw:
         semantic_command.append("--reuse-raw")
-    run_step(semantic_command, "一次 DeepSeek 文本语义切分并生成教学组织单元媒体资产")
+    run_step(
+        semantic_command,
+        "一次 DeepSeek 文本语义切分并生成教学组织单元媒体资产",
+    )
     run_step(
         [
             python,
@@ -101,24 +112,26 @@ def main() -> int:
         )
 
     if not args.skip_evaluation:
+        evaluation_command = [
+            python,
+            str(root / "run_evaluation.py"),
+            "--data-root",
+            str(args.data_root),
+            "--output-root",
+            str(args.output_root),
+            "--candidate-id",
+            args.candidate_id,
+            "--score-text-dimensions",
+            "--score-design",
+            "--score-teaching",
+            "--score-multimodal",
+        ]
+        if args.evaluate_chief:
+            evaluation_command.append("--evaluate-chief")
+        evaluation_command.extend(("--env", str(args.env)))
         run_step(
-            [
-                python,
-                str(root / "run_evaluation.py"),
-                "--data-root",
-                str(args.data_root),
-                "--output-root",
-                str(args.output_root),
-                "--candidate-id",
-                args.candidate_id,
-                "--score-text-dimensions",
-                "--score-design",
-                "--score-teaching",
-                "--score-multimodal",
-                "--env",
-                str(args.env),
-            ] + (["--identity-bundle", str(args.identity_bundle)] if args.identity_bundle else []),
-            "Agent1–8 全量评估",
+            evaluation_command,
+            "Agent1–8 全量评估" + ("及 Agent9 总考官评估" if args.evaluate_chief else ""),
         )
 
     output = args.output_root / args.candidate_id

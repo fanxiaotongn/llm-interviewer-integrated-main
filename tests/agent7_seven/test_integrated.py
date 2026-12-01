@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from agents.agent7_seven import engine
+from agents.agent7_seven.baseline import engine as baseline_engine
 from agents.agent7_seven.baseline.validation import selected_band
 from agents.agent7_seven.baseline.contracts import SCHEMAS
 from agents.agent7_seven.shared_input import (
@@ -113,6 +114,133 @@ class IntegratedTests(unittest.TestCase):
             if stage == 'audit':
                 self.assertIn('initial_assessment', payload)
                 self.assertIn('defense_analysis', payload)
+
+    def test_review_adjustment_reports_score_after_c3_boundary(self):
+        context, roles, responses = full_case()
+        fact_verdict = responses['fact_verify']['verdicts'][0]
+        fact_verdict.update(status='confirmed_error', scope='core', impact='substantial',
+                            evidence_relation='direct_conflict', conflict='合成核心史实冲突',
+                            core_impact='影响核心历史关系')
+        responses['defense_review']['issue_updates'] = [{
+            'claim_id': 'F01', 'status': 'not_asked', 'qa_ids': [],
+            'answer_segment_ids': [], 'reason': '答辩未涉及该问题',
+            'question_relation': 'none', 'question_segment_ids': [],
+            'relation_reason': '没有相关答辩问题',
+        }]
+        decision = responses['decision_review']
+        decision['issue_groups'] = [{
+            'id': 'IG01', 'claim_ids': ['F01'], 'status': 'confirmed_error',
+            'scope': 'core', 'severity': 'material', 'reference_ids': ['QTEXT'],
+            'evidence_segment_ids': ['T0001'], 'conflict': '合成核心史实冲突',
+            'core_impact': '影响核心历史关系', 'independence_reason': '唯一问题组',
+            'defense_state': 'not_asked', 'qa_ids': [], 'question_segment_ids': [],
+            'answer_segment_ids': [], 'relation_reason': '答辩未涉及该问题',
+            'persistence_segment_ids': [], 'severity_reason': '合成测试设为实质问题',
+        }]
+        decision['cross_dimension_checks'] = [{
+            'issue_group_id': 'IG01', 'affected_criteria': ['C3'],
+            'independent_effects': [{'criterion': 'C3', 'reason': '影响知识准确性',
+                                     'segment_ids': ['T0001']}],
+        }]
+        decision['c3_review'].update(score=2.8, band_id='C3_4')
+
+        result = engine.evaluate(
+            context, roles, [{'id': 'IMG01', 'path': 'synthetic.jpg', 'timestamp': 500}],
+            {'references': []},
+            model_call=lambda stage, system, user, images=None:
+                (response_for(responses, stage, user), {}),
+        )
+
+        self.assertEqual(result['status'], 'scored', result.get('errors'))
+        adjustment = next(row for row in result['review_adjustments']
+                          if row['criterion'] == 'C3' and row['type'] == 'final_semantic_review')
+        self.assertEqual(adjustment['after'], 2.8)
+        self.assertEqual(adjustment['final_after_boundaries'], 2.4)
+        self.assertEqual(adjustment['final_band_after_boundaries'], 'C3_3')
+
+    def test_board_band_mismatch_is_normalized_without_extra_call(self):
+        context, roles, responses = full_case()
+        calls, prompts = [], []
+
+        def model(stage, system, user, images=None):
+            calls.append(stage)
+            prompts.append((stage, user))
+            if stage == 'board' and calls.count('board') == 1:
+                invalid = copy.deepcopy(responses['board'])
+                invalid['grade'].update(score=1.0, band_id='B2')
+                return invalid, {}
+            return response_for(responses, stage, user), {}
+
+        result = engine.evaluate(
+            context, roles, [{'id': 'IMG01', 'path': 'synthetic.jpg', 'timestamp': 500}],
+            {'references': []}, model_call=model)
+
+        self.assertEqual(result['status'], 'scored', result.get('errors'))
+        self.assertEqual(calls, ['c1_task', 'assess', 'board', 'audit'])
+        self.assertEqual(result['stages']['board']['grade']['score'], 1.0)
+        self.assertEqual(result['stages']['board']['grade']['band_id'], 'B1')
+        normalization = next(row for row in result['calls']['board'][0]['contract_normalizations']
+                             if row['type'] == 'align_board_band_to_published_score_range')
+        self.assertFalse(normalization['scores_changed'])
+
+    def test_known_sidebar_alias_is_canonicalized_only_when_source_exists(self):
+        context, _, responses = full_case()
+        context['question']['sidebar'] = {'text': '教材补充材料'}
+        teaching = copy.deepcopy(responses['teaching'])
+        teaching['transformation']['examples'] = [{
+            'segment_ids': ['T0001'], 'material_ref': 'SIDEBAR', 'claim_ids': ['F01'],
+            'kind': 'analysis', 'reason': '结合侧栏材料分析',
+        }]
+
+        normalized, notes = baseline_engine.normalize_contract(
+            'teaching', teaching, {'task': responses['task']}, {'references': []}, context)
+
+        self.assertEqual(normalized['transformation']['examples'][0]['material_ref'], 'QSIDEBAR')
+        self.assertEqual(notes[0]['type'], 'canonicalize_sidebar_reference')
+        self.assertFalse(notes[0]['text_or_scores_changed'])
+
+    def test_unlisted_material_reference_is_dropped_without_changing_scores(self):
+        context, _, responses = full_case()
+        teaching = copy.deepcopy(responses['teaching'])
+        teaching['transformation']['examples'] = [{
+            'segment_ids': ['T0001'], 'material_ref': '未提供的插图', 'claim_ids': ['F01'],
+            'kind': 'analysis', 'reason': '基于课堂原话展开分析',
+        }]
+
+        normalized, notes = baseline_engine.normalize_contract(
+            'teaching', teaching, {'task': responses['task']}, {'references': []}, context)
+
+        self.assertIsNone(normalized['transformation']['examples'][0]['material_ref'])
+        self.assertEqual(notes[0]['type'], 'drop_unlisted_material_reference')
+        self.assertFalse(notes[0]['scores_changed'])
+
+    def test_board_band_label_is_aligned_to_published_range_without_changing_score(self):
+        board = {
+            'grade': {'score': 1.0, 'band_id': 'B2', 'evidence_ids': ['IMG01'],
+                      'basis': '只出现通用标题。', 'limitation': '没有具体内容。',
+                      'why_not_lower': '标题清晰。', 'why_not_higher': '没有实质信息。'},
+            'content_level': 'generic_titles', 'observations': [], 'limitations': ['仅有标题'],
+        }
+
+        normalized, notes = baseline_engine.normalize_contract(
+            'board', board, {}, {'references': []})
+
+        self.assertEqual(normalized['grade']['score'], 1.0)
+        self.assertEqual(normalized['grade']['band_id'], 'B1')
+        self.assertEqual(notes[0]['type'], 'align_board_band_to_published_score_range')
+        self.assertFalse(notes[0]['scores_changed'])
+
+    def test_unreferenced_fact_verdict_is_downgraded_to_uncertain(self):
+        verdict = {
+            'claim_id':'F01', 'status':'confirmed_error', 'reference_ids':[],
+            'evidence_relation':'direct_conflict', 'reason':'���核验命题',
+        }
+        normalized, notes = baseline_engine.normalize_contract(
+            'fact_verify', {'verdicts':[verdict]}, {}, {'references':[]})
+
+        self.assertEqual(normalized['verdicts'][0]['status'], 'uncertain')
+        self.assertEqual(normalized['verdicts'][0]['evidence_relation'], 'insufficient')
+        self.assertEqual(notes[0]['type'], 'unreferenced_fact_verdict_downgraded')
 
     def test_fixed_task_blueprint_and_role_claims_cannot_be_overridden(self):
         context, roles, responses = full_case()

@@ -23,8 +23,9 @@ def run_candidate_workflow(
     score_text_dimensions: bool = False,
     extract_teaching: bool = False,
     extract_multimodal: bool = False,
+    evaluate_chief: bool = False,
 ) -> dict[str, Any]:
-    """运行 Agent1–8 工作流并整理为 evaluation.json 契约。"""
+    """运行八维评分、红线检测与总考官工作流并整理为 evaluation.json 契约。"""
     raw = asyncio.run(
         EvaluationWorkflow().run_candidate(
             candidate_id,
@@ -36,6 +37,7 @@ def run_candidate_workflow(
             score_text_dimensions=score_text_dimensions,
             extract_teaching=extract_teaching,
             extract_multimodal=extract_multimodal,
+            evaluate_chief=evaluate_chief,
         )
     )
     return build_report(

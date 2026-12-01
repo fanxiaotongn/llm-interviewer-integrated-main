@@ -54,7 +54,7 @@ class MainWorkflowTests(unittest.TestCase):
             raw = asyncio.run(EvaluationWorkflow().run_candidate('test', {}, None,
                 score_teaching=True, enabled_agents=['teaching_implementation']))
         self.assertEqual(seen, ['identity', 'agent7'])
-        self.assertEqual(len(raw['modules']), 8)
+        self.assertEqual(len(raw['modules']), 10)
         self.assertEqual(raw['modules']['teaching_implementation']['score_details']['score'], 20.0)
 
     def test_formal_node_runs_once_without_legacy_extract_then_score_calls(self):

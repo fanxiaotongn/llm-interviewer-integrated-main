@@ -182,7 +182,8 @@ def validate(stage, value, context, knowledge, images, stages, rules):
         enum(transform['coverage'], 'none|isolated|some_key|most_key|comprehensive', 'transformation coverage')
         for row in transform['examples']:
             ids(row['segment_ids'], tids, 'transformation IDs', True)
-            ids([row['material_ref']], refs, 'material_ref')
+            if row.get('material_ref') is not None:
+                ids([row['material_ref']], refs, 'material_ref')
             ids(row['claim_ids'], indexed(stages['fact_scan']['claims']), 'transformation claim IDs')
             enum(row['kind'], 'verbatim|paraphrase|explanation|analysis', 'transformation kind')
         analyses = indexed(transform['core_task_analysis'],'task_id')

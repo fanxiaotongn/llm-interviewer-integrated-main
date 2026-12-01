@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import os
 from pathlib import Path
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
@@ -28,12 +28,12 @@ class EvaluationState(TypedDict, total=False):
     """所有节点共享的统一状态。
 
     输入、证据、Agent 输出、评分和流程元数据集中在一个状态中。
-    字典字段使用 reducer，支持未来 Agent3–9 并行写入各自结果。
+    字典字段使用 reducer，支持评分 Agent 并行写入各自结果。
     """
 
     candidate_id: str
     facts: dict[str, Any]
-    env_file: Path | None
+    env_file: Optional[Path]
     options: dict[str, Any]
     evidence: Annotated[dict[str, Any], _merge_dicts]
     agent_outputs: Annotated[dict[str, Any], _merge_dicts]
@@ -74,14 +74,18 @@ def _skipped_result(module_name: str) -> dict[str, Any]:
     return {"agent_outputs": {module_name: {"status": "skipped"}}}
 
 
-def _agent_error(module_name: str, error: Exception, *, stage: str,
-                 evidence: Any = None, usage: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Record a node-local failure so sibling LangGraph nodes can still finish."""
+def _agent_error(
+    module_name: str,
+    error: Exception,
+    *,
+    stage: str,
+    evidence: Any = None,
+    usage: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     message = f"{type(error).__name__}: {str(error)[:800]}"
     result: dict[str, Any] = {
         "status": "error",
-        "score_details": {"status": "error", "score": None,
-                          "reason": f"{stage}失败：{message}"},
+        "score_details": {"status": "error", "score": None, "reason": f"{stage}失败：{message}"},
     }
     if evidence is not None:
         result["evidence"] = evidence
@@ -97,6 +101,7 @@ def _enabled_modules(
     score_multimodal: bool,
     score_design: bool,
     score_text_dimensions: bool,
+    evaluate_chief: bool = False,
     extract_teaching: bool = False,
     extract_multimodal: bool = False,
 ) -> list[str]:
@@ -109,15 +114,18 @@ def _enabled_modules(
         enabled.append("teaching_design")
     if score_text_dimensions:
         enabled.extend(("professional_identity", "psychological_quality", "thinking"))
+    if enabled:
+        enabled.append("redline_detection")
+        enabled.append("chief_examiner")
     return enabled
 
 
-def _structured_role_node(state: EvaluationState) -> dict[str, Any]:
+def _speaker_role_node(state: EvaluationState) -> dict[str, Any]:
     """只调用一次角色识别，为 Agent1/2/5 提供候选人证据边界。"""
 
     if not any(
         _enabled(state, name)
-        for name in ("professional_identity", "psychological_quality", "thinking")
+        for name in ("professional_identity", "psychological_quality", "thinking", "redline_detection")
     ):
         return {"metadata": {"speaker_role_identification": {"status": "skipped"}}}
 
@@ -127,8 +135,6 @@ def _structured_role_node(state: EvaluationState) -> dict[str, Any]:
 
     facts = state["facts"]
     items = facts_to_interview_segments(facts)
-    if facts.get('_agent7_context'):
-        items = [r for r in items if r.get('stage') == 'structured_qa']
     if not items:
         return {"metadata": {"speaker_role_identification": {"available": False, "reason": "无可用转写片段"}}}
 
@@ -189,6 +195,24 @@ def _structured_role_node(state: EvaluationState) -> dict[str, Any]:
         target = by_index.get(source.get("index"))
         if target is not None and segment.role:
             target["role"] = segment.role
+    # 心理音频报告在预处理阶段生成，此时尚无角色标签；角色识别完成后
+    # 立即用带标签的 facts 重算，避免把可读音频误报为不可用。
+    try:
+        from preprocessing.psych_audio import rebuild_psych_audio_from_facts
+
+        report_path = Path(str(enriched.get("_asset_root", ""))) / "processed" / "psych_quality_report.json"
+        if report_path.parent.exists():
+            psych_summary, _ = rebuild_psych_audio_from_facts(enriched, report_path)
+            measurements = enriched.setdefault("measurements", {})
+            measurements["audio"] = {
+                "status": "waveform_derived" if psych_summary.get("audio_available") else "unavailable",
+                "scope": "whole_interview_and_stage_level",
+                "psych_quality": psych_summary,
+            }
+            measurements["psychological_assistive"] = psych_summary
+    except Exception:
+        # 角色识别成功时仍保留主流程结果；音频重算失败由原报告说明。
+        pass
     enriched.setdefault("metadata", {})["speaker_role_identification"] = {
         "available": True,
         "source": "deepseek",
@@ -206,56 +230,21 @@ def _structured_role_node(state: EvaluationState) -> dict[str, Any]:
     }
 
 
-def _speaker_role_node(state: EvaluationState) -> dict[str, Any]:
-    """Publish one shared defense attribution before Agent1/2/5/7 run."""
-    if not _enabled(state, "teaching_implementation"):
-        return _structured_role_node(state)
-    from preprocessing.interview_identity.shared import prepare
-    facts = state["facts"]
-    artifact = facts.get("_agent_output_root")
-    artifact = Path(artifact) / "agent7_identity" if artifact else None
-    try:
-        enriched, identity = prepare(facts, state.get("env_file"),
-                                     bundle=facts.get("_identity_bundle"), artifact_dir=artifact)
-    except Exception as error:
-        enriched = copy.deepcopy(facts)
-        enriched['_agent7_identity_error'] = str(error)
-        identity = {"available": False, "status": "error", "reason": str(error)}
-    structured = _structured_role_node({**state, "facts": enriched})
-    final_facts = structured.get("facts", enriched)
-    structured_info = structured.get("metadata", {}).get("speaker_role_identification", {})
-    metadata = {**identity, "structured_qa": structured_info,
-                "model_calls": identity.get("model_calls", 0) + structured_info.get("model_calls", 0)}
-    final_facts.setdefault("metadata", {})["speaker_role_identification"] = metadata
-    if artifact:
-        from preprocessing.interview_identity.support import write
-        from agents.agent7_seven.shared_input import object_hash
-        write(artifact / 'shared_roles.json', {
-            'candidate_id': final_facts.get('candidate', {}).get('candidate_id'),
-            'identity_metadata': metadata, 'original_facts_modified': False,
-            'segments': [{'index': row.get('index'), 'stage': row.get('stage'),
-                          'start': row.get('start'), 'end': row.get('end'),
-                          'text_sha256': object_hash(row.get('text', '')),
-                          'role': row.get('role'), 'usable_for_scoring': row.get('usable_for_scoring', True)}
-                         for row in final_facts.get('transcript', {}).get('items', [])]})
-    return {"facts": final_facts, "metadata": {"speaker_role_identification": metadata}}
-
-
 def _appearance_node(state: EvaluationState) -> dict[str, Any]:
     if not _enabled(state, "appearance"):
         return _skipped_result("appearance")
     from agents.agent3_appearance import extract, score
 
-    evidence, usage = extract(state["facts"], state.get("env_file"))
-    result: dict[str, Any] = {"status": "evidence_extracted", "evidence": evidence}
-    if state.get("options", {}).get("score_multimodal", False):
-        try:
+    try:
+        evidence, usage = extract(state["facts"], state.get("env_file"))
+        result: dict[str, Any] = {"status": "evidence_extracted", "evidence": evidence}
+        if state.get("options", {}).get("score_multimodal", False):
             scored, score_usage = score(evidence, state.get("env_file"))
-        except ValueError as error:
-            scored, score_usage = {"status": "incomplete", "score": None, "reason": str(error)}, {"calls": 0}
-        result.update({"status": scored.get("status", "scored"), "score_details": scored})
-        usage = {"extract": usage, "score": score_usage}
-    return _record_agent_result("appearance", result, usage)
+            result.update({"status": scored.get("status", "scored"), "score_details": scored})
+            usage = {"extract": usage, "score": score_usage}
+        return _record_agent_result("appearance", result, usage)
+    except Exception as error:
+        return _agent_error("appearance", error, stage="观察或评分", usage={"calls": 1})
 
 
 def _verbal_node(state: EvaluationState) -> dict[str, Any]:
@@ -263,22 +252,23 @@ def _verbal_node(state: EvaluationState) -> dict[str, Any]:
         return _skipped_result("verbal")
     from agents.agent4_verbal import extract, score
 
-    evidence, usage = extract(state["facts"], state.get("env_file"))
-    result: dict[str, Any] = {"status": "evidence_extracted", "evidence": evidence}
-    if state.get("options", {}).get("score_multimodal", False):
-        try:
+    try:
+        evidence, usage = extract(state["facts"], state.get("env_file"))
+        result: dict[str, Any] = {"status": "evidence_extracted", "evidence": evidence}
+        if state.get("options", {}).get("score_multimodal", False):
             scored, score_usage = score(evidence, state.get("env_file"))
-        except ValueError as error:
-            scored, score_usage = {"status": "incomplete", "score": None, "reason": str(error)}, {"calls": 0}
-        result.update({"status": scored.get("status", "scored"), "score_details": scored})
-        usage = {"extract": usage, "score": score_usage}
-    return _record_agent_result("verbal", result, usage)
+            result.update({"status": scored.get("status", "scored"), "score_details": scored})
+            usage = {"extract": usage, "score": score_usage}
+        return _record_agent_result("verbal", result, usage)
+    except Exception as error:
+        return _agent_error("verbal", error, stage="观察或评分", usage={"calls": 1})
 
 
 def _implementation_node(state: EvaluationState) -> dict[str, Any]:
     if not _enabled(state, "teaching_implementation"):
         return _skipped_result("teaching_implementation")
     from agents.agent7_implementation import evaluate, extract
+
     try:
         if state.get("options", {}).get("score_teaching", False):
             result, usage = evaluate(state["facts"], state.get("env_file"))
@@ -286,92 +276,27 @@ def _implementation_node(state: EvaluationState) -> dict[str, Any]:
             evidence, usage = extract(state["facts"], state.get("env_file"))
             result = {"status": "evidence_extracted", "evidence": evidence}
         return _record_agent_result("teaching_implementation", result, usage)
-    except ValueError as error:
-        return _record_agent_result('teaching_implementation', {
-            'status': 'incomplete', 'score_details': {'status': 'incomplete', 'score': None, 'reason': str(error)},
-            'evidence': {}}, {'generation_calls': 0, 'input_error': str(error)})
     except Exception as error:
-        return _agent_error("teaching_implementation", error, stage="七分项评分",
+        return _agent_error("teaching_implementation", error, stage="七分项评估",
                             evidence={}, usage={"status": "error"})
 
 
 def _design_node(state: EvaluationState) -> dict[str, Any]:
     if not _enabled(state, "teaching_design"):
         return _skipped_result("teaching_design")
-    from agents.agent6_design import (
-        blank_lesson_plan_score,
-        extract,
-        resolve_lesson_plan_input,
-        score,
-    )
+    from agents.agent6_design import extract, score
 
     try:
-        resolution, facts, ocr_usage = resolve_lesson_plan_input(
-            state["facts"], state.get("env_file")
-        )
-    except Exception as error:
-        return _agent_error("teaching_design", error, stage="教案输入判定",
-                            evidence={"evidence_items": []}, usage={"ocr_retry": {"calls": 1}})
-    if resolution == "blank":
-        scored = blank_lesson_plan_score()
-        return _record_agent_result(
-            "teaching_design",
-            {
-                "status": "scored",
-                "evidence": {"evidence_items": [], "input_resolution": facts["lesson_plan"]["input_resolution"]},
-                "score_details": scored,
-            },
-            {"ocr_retry": ocr_usage, "extract": {"calls": 0}, "score": {"calls": 0}},
-        )
-    if resolution == "unscored":
-        reason = "OCR识别失败，暂不评分。" \
-            + str(facts.get("lesson_plan", {}).get("input_resolution", {}).get("note", ""))
-        return _record_agent_result(
-            "teaching_design",
-            {
-                "status": "incomplete",
-                "evidence": {"evidence_items": [], "input_resolution": facts["lesson_plan"]["input_resolution"]},
-                "score_details": {
-                    "status": "incomplete",
-                    "score": None,
-                    "reason": reason,
-                    "input_resolution": facts["lesson_plan"]["input_resolution"],
-                },
-            },
-            {"ocr_retry": ocr_usage, "extract": {"calls": 0}, "score": {"calls": 0}},
-        )
-
-    try:
-        evidence, extract_usage = extract(facts, state.get("env_file"))
-    except ValueError as error:
-        return _record_agent_result("teaching_design", {
-            "status": "incomplete", "evidence": [],
-            "score_details": {"status": "incomplete", "score": None, "reason": str(error)},
-        }, {"ocr_retry": ocr_usage, "extract": {"calls": 0}, "score": {"calls": 0}})
-    except Exception as error:
-        return _agent_error("teaching_design", error, stage="证据提取",
-                            evidence={"evidence_items": []},
-                            usage={"ocr_retry": ocr_usage, "extract": {"calls": 1}})
-    result: dict[str, Any] = {
-        "status": "evidence_extracted",
-        "evidence": evidence,
-        "input_resolution": facts["lesson_plan"]["input_resolution"],
-    }
-    if state.get("options", {}).get("score_design", False):
-        try:
+        evidence, usage = extract(state["facts"], state.get("env_file"))
+        result: dict[str, Any] = {"status": "evidence_extracted", "evidence": evidence}
+        if state.get("options", {}).get("score_design", False):
             scored, score_usage = score(evidence, state.get("env_file"))
-        except ValueError as error:
-            scored, score_usage = {"status": "incomplete", "score": None, "reason": str(error)}, {"calls": 0}
-        except Exception as error:
-            scored = {"status": "error", "score": None,
-                      "reason": f"评分失败：{type(error).__name__}: {str(error)[:800]}"}
-            score_usage = {"status": "error", "error": f"{type(error).__name__}: {str(error)[:800]}"}
-        scored["input_resolution"] = facts["lesson_plan"]["input_resolution"]
-        result.update({"status": scored.get("status", "scored"), "score_details": scored})
-        usage = {"ocr_retry": ocr_usage, "extract": extract_usage, "score": score_usage}
-    else:
-        usage = {"ocr_retry": ocr_usage, "extract": extract_usage, "score": {"calls": 0}}
-    return _record_agent_result("teaching_design", result, usage)
+            result.update({"status": scored.get("status", "scored"), "score_details": scored})
+            usage = {"extract": usage, "score": score_usage}
+        return _record_agent_result("teaching_design", result, usage)
+    except Exception as error:
+        return _agent_error("teaching_design", error, stage="教案观察或评分",
+                            evidence={"evidence_items": []}, usage={"calls": 1})
 
 
 def _text_dimension_node(
@@ -381,13 +306,16 @@ def _text_dimension_node(
         return _skipped_result(module_name)
     from agents.text_dimension_common import extract_dimension, score_dimension
 
-    evidence, usage = extract_dimension(dimension, state["facts"], state.get("env_file"))
-    result: dict[str, Any] = {"status": "evidence_extracted", "evidence": evidence}
-    if state.get("options", {}).get("score_text_dimensions", False):
-        scored, score_usage = score_dimension(dimension, evidence, state.get("env_file"))
-        result.update({"status": "scored", "score_details": scored})
-        usage = {"extract": usage, "score": score_usage}
-    return _record_agent_result(module_name, result, usage)
+    try:
+        evidence, usage = extract_dimension(dimension, state["facts"], state.get("env_file"))
+        result: dict[str, Any] = {"status": "evidence_extracted", "evidence": evidence}
+        if state.get("options", {}).get("score_text_dimensions", False):
+            scored, score_usage = score_dimension(dimension, evidence, state.get("env_file"))
+            result.update({"status": "scored", "score_details": scored})
+            usage = {"extract": usage, "score": score_usage}
+        return _record_agent_result(module_name, result, usage)
+    except Exception as error:
+        return _agent_error(module_name, error, stage="证据提取或评分", usage={"calls": 1})
 
 
 def _professional_identity_node(state: EvaluationState) -> dict[str, Any]:
@@ -407,27 +335,119 @@ def _evaluation_node(state: EvaluationState) -> dict[str, Any]:
         return _skipped_result("teaching_evaluation")
     from agents.agent8_evaluation import evaluate, extract
 
-    if state.get("options", {}).get("score_teaching", False):
-        try:
+    try:
+        if state.get("options", {}).get("score_teaching", False):
             scored, usage = evaluate(state["facts"], state.get("env_file"))
-        except Exception as error:
-            return _agent_error("teaching_evaluation", error, stage="找证据与评分",
-                                evidence={"process_evaluation": [], "effect_evaluation": []},
-                                usage={"calls": 1})
-        result = {"status": "scored", "score_details": scored}
-    else:
-        try:
+            result = {"status": "scored", "score_details": scored}
+        else:
             evidence, usage = extract(state["facts"], state.get("env_file"))
+            result = {"status": "evidence_extracted", "evidence": evidence}
+        return _record_agent_result("teaching_evaluation", result, usage)
+    except Exception as error:
+        return _agent_error("teaching_evaluation", error, stage="证据提取或评分",
+                            evidence={"process_evaluation": [], "effect_evaluation": []},
+                            usage={"calls": 1})
+
+
+def _redline_scan_node(state: EvaluationState) -> dict[str, Any]:
+    if not _enabled(state, "redline_detection"):
+        return _skipped_result("redline_detection")
+    from agents.redline_detection import scan_candidate_material
+
+    try:
+        review, usage = scan_candidate_material(
+            state["facts"], state.get("env_file"), agent_outputs=state.get("agent_outputs", {}),
+        )
+        return _record_agent_result("redline_detection", {
+            "status": review["status"], "risk_review": review, "evidence": review,
+        }, {"text_and_lesson_plan": usage})
+    except Exception as error:
+        review = {"status": "incomplete", "findings": [],
+                  "limitations": [f"政治性专项筛查失败：{type(error).__name__}: {str(error)[:500]}"]}
+        return _record_agent_result("redline_detection", {
+            "status": "incomplete", "risk_review": review, "evidence": review,
+        }, {"text_and_lesson_plan": {"status": "error", "error": str(error)[:500]}})
+
+
+def _redline_finalize_node(state: EvaluationState) -> dict[str, Any]:
+    if not _enabled(state, "redline_detection"):
+        return _skipped_result("redline_detection")
+    from agents.redline_detection import combine_reviews, scan_board_observations
+
+    modules = state.get("agent_outputs", {})
+    redline = modules.get("redline_detection", {})
+    text_review = redline.get("risk_review", {
+        "status": "incomplete", "findings": [], "limitations": ["政治性专项筛查没有结果"],
+    })
+    implementation = modules.get("teaching_implementation", {})
+    details = implementation.get("score_details", {})
+    stages = details.get("stages", {}) if isinstance(details, dict) else {}
+    board_stage = stages.get("board", {}) if isinstance(stages, dict) else {}
+    usage = dict(redline.get("usage", {}))
+
+    if isinstance(board_stage, dict) and board_stage:
+        try:
+            board_review, board_usage = scan_board_observations(
+                board_stage.get("observations", []), state.get("env_file"),
+                content_level=board_stage.get("content_level"),
+            )
+            usage["board"] = board_usage
         except Exception as error:
-            return _agent_error("teaching_evaluation", error, stage="证据提取",
-                                evidence={"process_evaluation": [], "effect_evaluation": []},
-                                usage={"calls": 1})
-        result = {"status": "evidence_extracted", "evidence": evidence}
-    return _record_agent_result("teaching_evaluation", result, usage)
+            board_review = {"status": "incomplete", "findings": [],
+                            "limitations": [f"板书政治性专项筛查失败：{type(error).__name__}: {str(error)[:500]}"]}
+            usage["board"] = {"status": "error", "error": str(error)[:500]}
+    else:
+        board_review = {"status": "incomplete", "findings": [],
+                        "limitations": ["Agent7没有提供可复用的板书观察结果"]}
+
+    review = combine_reviews(text_review, board_review)
+    return _record_agent_result("redline_detection", {
+        "status": review["status"], "risk_review": review, "evidence": review,
+    }, usage)
+
+
+async def _chief_examiner_node(state: EvaluationState) -> dict[str, Any]:
+    legacy_alias = "arbitration" in (state.get("options", {}).get("enabled_agents") or [])
+    if not _enabled(state, "chief_examiner") and not legacy_alias:
+        return _skipped_result("chief_examiner")
+    from agents.chief_examiner import POLICY, evaluate_chief
+
+    try:
+        result, scores, usage = await evaluate_chief(
+            state.get("agent_outputs", {}), state["facts"], state.get("env_file"),
+        )
+    except Exception as error:
+        result = {
+            "status": "incomplete", "summary": "总考官初审或结果校验失败，转人工复核。",
+            "human_review_required": True, "score_policy": POLICY,
+            "limitations": [f"{type(error).__name__}: {str(error)[:500]}"],
+        }
+        scores, usage = {}, {"status": "error"}
+    update = _record_agent_result("chief_examiner", {
+        "status": result["status"], "review": result, "final_assessments": scores, "evidence": result,
+    }, usage)
+    redline_output = state.get("agent_outputs", {}).get("redline_detection")
+    if isinstance(redline_output, dict):
+        from agents.redline_detection import apply_chief_feedback
+
+        redline_review = redline_output.get("risk_review")
+        updated_redline_review = apply_chief_feedback(redline_review, result)
+        if updated_redline_review is not redline_review:
+            update["agent_outputs"]["redline_detection"] = {
+                **redline_output,
+                "status": updated_redline_review.get("status", redline_output.get("status")),
+                "risk_review": updated_redline_review,
+                "evidence": updated_redline_review,
+            }
+    if legacy_alias:
+        update["agent_outputs"]["arbitration"] = {
+            "status": result["status"], "arbitration": result, "usage": usage,
+        }
+    return update
 
 
 class EvaluationWorkflow:
-    """Agent1–8 的 LangGraph 工作流。"""
+    """八维评分、红线检测和总考官复核的 LangGraph 工作流。"""
 
     def __init__(self, llm_client: Any = None):
         self.llm_client = llm_client
@@ -444,24 +464,22 @@ class EvaluationWorkflow:
         builder.add_node("agent1_professional_identity", _professional_identity_node)
         builder.add_node("agent2_psychological_quality", _psychological_quality_node)
         builder.add_node("agent5_thinking", _thinking_node)
+        builder.add_node("agent9_chief_examiner", _chief_examiner_node)
+        builder.add_node("redline_scan", _redline_scan_node)
+        builder.add_node("redline_finalize", _redline_finalize_node)
         builder.add_node("speaker_role_identification", _speaker_role_node)
-        for node_name in (
-            "agent3_appearance",
-            "agent4_verbal",
-            "agent8_evaluation",
-            "agent6_design",
-        ):
-            builder.add_edge(START, node_name)
-            builder.add_edge(node_name, END)
+        scoring_nodes = (
+            "agent1_professional_identity", "agent2_psychological_quality",
+            "agent3_appearance", "agent4_verbal", "agent5_thinking",
+            "agent6_design", "agent7_implementation", "agent8_evaluation",
+        )
         builder.add_edge(START, "speaker_role_identification")
-        for node_name in (
-            "agent7_implementation",
-            "agent1_professional_identity",
-            "agent2_psychological_quality",
-            "agent5_thinking",
-        ):
+        for node_name in scoring_nodes:
             builder.add_edge("speaker_role_identification", node_name)
-            builder.add_edge(node_name, END)
+        builder.add_edge(list(scoring_nodes), "redline_scan")
+        builder.add_edge("redline_scan", "redline_finalize")
+        builder.add_edge("redline_finalize", "agent9_chief_examiner")
+        builder.add_edge("agent9_chief_examiner", END)
         return builder.compile()
 
     async def run(self, state: EvaluationState) -> EvaluationState:
@@ -470,7 +488,7 @@ class EvaluationWorkflow:
         result["metadata"].update(
             {
                 "workflow_engine": "langgraph",
-                "topology": "shared_roles_then_agent1+agent2+agent5+agent7_parallel; agent3+agent4+agent6+agent8_parallel",
+                "topology": "agent1-8_parallel; redline_after_scoring; chief_examiner_with_targeted_reassessment",
             }
         )
         result["status"] = "completed"
@@ -489,6 +507,7 @@ class EvaluationWorkflow:
         extract_teaching: bool = False,
         extract_multimodal: bool = False,
         extract_only: bool = False,
+        evaluate_chief: bool = False,
         enabled_agents: list[str] | None = None,
     ) -> dict[str, Any]:
         if score_text_dimensions:
@@ -510,6 +529,7 @@ class EvaluationWorkflow:
                     score_multimodal=score_multimodal,
                     score_design=score_design,
                     score_text_dimensions=score_text_dimensions,
+                    evaluate_chief=evaluate_chief,
                     extract_teaching=extract_teaching,
                     extract_multimodal=extract_multimodal,
                 ),

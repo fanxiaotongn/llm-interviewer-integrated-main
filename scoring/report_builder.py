@@ -1,4 +1,4 @@
-"""将八个 Agent 的内部结果整理为单一、可读的 evaluation.json。"""
+"""将评分 Agent 与总考官结果整理为单一、可读的 evaluation.json。"""
 
 from __future__ import annotations
 
@@ -19,35 +19,12 @@ AGENTS = (
     ("agent7", "teaching_implementation", "教学实施", 35),
     ("agent8", "teaching_evaluation", "教学评价", 10),
 )
-# Agent6 的 12 项取证按“内容/目标与重难点/学生主体”各四项归入三个评分要素。
+# v2.7 的 12 项取证按“内容/目标与重难点/学生主体”各四项归入三个评分要素。
 AGENT6_EVIDENCE_GROUPS = {
     "content_alignment": range(1, 5),
     "objectives_difficulties": range(5, 9),
     "student_method": range(9, 13),
 }
-
-
-def _score_range_for_value(levels: Any, score: Any) -> list[float] | None:
-    """Resolve the rubric interval for a validated numeric component score."""
-    if not isinstance(levels, list) or not isinstance(score, (int, float)):
-        return None
-    for level in levels:
-        bounds = level.get("score_range") if isinstance(level, dict) else None
-        if (isinstance(bounds, list) and len(bounds) == 2
-                and float(bounds[0]) <= float(score) <= float(bounds[1])):
-            return [float(bounds[0]), float(bounds[1])]
-    return None
-
-
-def _score_range_for_band(levels: Any, band: Any) -> list[float] | None:
-    if not isinstance(levels, list) or not isinstance(band, str):
-        return None
-    for level in levels:
-        if isinstance(level, dict) and level.get("band") == band:
-            bounds = level.get("score_range")
-            if isinstance(bounds, list) and len(bounds) == 2:
-                return [float(bounds[0]), float(bounds[1])]
-    return None
 
 
 def _list(value: Any) -> list[Any]:
@@ -131,7 +108,7 @@ def _normalise_evidence(
                     if not isinstance(item, dict):
                         continue
                     _add_evidence(evidence, modality="video", stage="teaching", unit_id=unit_id,
-                                  criterion_id=item.get("dimension_id", observed.get("dimension_id")),
+                                  criterion_id=observed.get("dimension_id"),
                                   criterion_name=observed.get("dimension_name"),
                                   time=item.get("absolute_time"), observation=item.get("observation"),
                                   asset=assets_by_unit.get(str(unit_id), {}).get("video"))
@@ -229,11 +206,9 @@ def _criteria(module: str, details: dict[str, Any], evidence: list[dict[str, Any
         for key, item in details["element_assessment"].items():
             spec = specs.get(key, {})
             criterion_ids = {str(value) for value in AGENT6_EVIDENCE_GROUPS.get(key, ())}
-            score_range = _score_range_for_value(spec.get("levels"), item.get("score"))
             rows.append({"id": key, "name": spec.get("name", key), "score": item.get("score"),
-                         "max_score": spec.get("max_score"),
-                         "level": item.get("level") or (f"{score_range[0]}—{score_range[1]}" if score_range else None),
-                         "score_range": score_range, "confidence": item.get("confidence"),
+                         "max_score": spec.get("max_score"), "level": item.get("level"),
+                         "score_range": None, "confidence": item.get("confidence"),
                          "reason": item.get("reason"), "evidence_ids": [
                              row["id"] for row in evidence if row["criterion_id"] in criterion_ids
                          ]})
@@ -251,18 +226,14 @@ def _criteria(module: str, details: dict[str, Any], evidence: list[dict[str, Any
                              item.get("reason"),
                          ]),
                          "evidence_ids": [row["id"] for row in evidence if row["criterion_id"] in criterion_ids]})
-            if module == "teaching_implementation" and item.get("id") == "content" and isinstance(item.get("c1_application"), dict):
-                rows[-1]["c1_application"] = item["c1_application"]
     elif module == "teaching_evaluation":
         specs = {item["id"]: item for item in rubric.get("scoring", {}).get("dimensions", [])}
         for key in ("process_evaluation", "effect_evaluation"):
             item = details.get(key)
             if isinstance(item, dict):
-                spec = specs.get(key, {})
-                score_range = _score_range_for_band(spec.get("levels"), item.get("band"))
                 rows.append({"id": key, "name": specs.get(key, {}).get("name", key), "score": item.get("score"),
-                             "max_score": spec.get("max_score"), "level": item.get("band"),
-                             "score_range": score_range, "confidence": item.get("confidence"),
+                             "max_score": specs.get(key, {}).get("max_score"), "level": item.get("band"),
+                             "score_range": None, "confidence": item.get("confidence"),
                              "reason": item.get("reason"), "evidence_ids": [
                                  row["id"] for row in evidence if row["criterion_id"] == key
                              ]})
@@ -293,7 +264,155 @@ def empty_report(candidate_id: str) -> dict[str, Any]:
                     "scores": {agent_id: None for agent_id, *_ in AGENTS},
                     "incomplete_agents": [], "skipped_agents": []},
         "agents": agents, "reference_scores": {},
+        "risk_review": {
+            "status": "pending",
+            "political_education": {"status": "pending", "findings": [], "limitations": []},
+            "inherited_from_agent7": {
+                "historical_facts": {"status": "pending", "findings": []},
+                "question_requirements": {"status": "pending", "task_coverage": []},
+                "board_content": {"status": "pending", "observations": []},
+            },
+        },
+        "chief_examiner": {
+            "status": "disabled", "model": None, "overall_review": None,
+            "stage_reviews": [], "input_coverage": {}, "material_limitations": [],
+        },
+        "arbitration": {
+            "status": "pending", "summary": None, "conflicts": [],
+            "upstream_feedback": [], "human_review_required": False,
+            "score_policy": "仲裁不直接修改评分。", "limitations": [],
+        },
         "runtime": {"usage": {}, "speaker_role_identification": None},
+    }
+
+
+def _agent7_risk_checks(raw: dict[str, Any]) -> dict[str, Any]:
+    details = raw.get("score_details") if isinstance(raw.get("score_details"), dict) else {}
+    stages = details.get("stages") if isinstance(details.get("stages"), dict) else {}
+    unresolved = details.get("unresolved_errors", [])
+    fact_findings = [
+        {"id": row.get("id"), "status": "confirmed_unresolved", "severity": row.get("severity"),
+         "scope": row.get("scope"), "claim_ids": row.get("claim_ids", []),
+         "evidence_ids": row.get("evidence_segment_ids", []), "reason": row.get("conflict")}
+        for row in unresolved if isinstance(row, dict)
+    ]
+    decision = stages.get("decision_review", {})
+    issue_groups = decision.get("issue_groups", []) if isinstance(decision, dict) else []
+    fact_findings.extend(
+        {"id": row.get("id"), "status": "uncertain", "severity": row.get("severity"),
+         "scope": row.get("scope"), "claim_ids": row.get("claim_ids", []),
+         "evidence_ids": row.get("evidence_segment_ids", []),
+         "reason": row.get("conflict") or row.get("severity_reason")}
+        for row in issue_groups if isinstance(row, dict) and row.get("status") == "uncertain"
+    )
+    fact_stage = stages.get("fact_verify")
+    fact_status = "incomplete" if not isinstance(fact_stage, dict) else (
+        "needs_review" if fact_findings else "clear"
+    )
+
+    teaching = stages.get("teaching", {}) if isinstance(stages.get("teaching"), dict) else {}
+    task_coverage = teaching.get("task_coverage", [])
+    task_blueprints = stages.get("task", {}).get("content_tasks", [])
+    required_parts = {
+        (task.get("id"), part.get("id")): part
+        for task in task_blueprints if isinstance(task, dict)
+        for part in task.get("essential_parts", []) if isinstance(part, dict)
+    } if isinstance(task_blueprints, list) else {}
+    missed_parts = []
+    for task in task_coverage if isinstance(task_coverage, list) else []:
+        if not isinstance(task, dict):
+            continue
+        for part in task.get("parts", []):
+            if not isinstance(part, dict) or part.get("status") not in {"partial", "mentioned", "absent"}:
+                continue
+            blueprint = required_parts.get((task.get("task_id"), part.get("part_id")), {})
+            if blueprint.get("importance") == "core":
+                missed_parts.append({"task_id": task.get("task_id"), "importance": "core", **part})
+
+    classroom = details.get("reviewed_classroom_features", {})
+    if not isinstance(classroom, dict):
+        classroom = {}
+    organization = classroom.get("organization", {})
+    interaction = classroom.get("interaction", {})
+    if not isinstance(organization, dict):
+        organization = {}
+    if not isinstance(interaction, dict):
+        interaction = {}
+    board_stage = stages.get("board", {}) if isinstance(stages.get("board"), dict) else {}
+    board_level = board_stage.get("content_level")
+    status_maps = {
+        "activity": {"implemented": "fulfilled", "partial": "partial", "absent": "absent",
+                      "announced": "absent", "misaligned": "absent", "not_required": "absent"},
+        "summary": {"effective": "fulfilled", "partial": "partial", "label_only": "absent", "absent": "absent"},
+        "board": {"substantive_points": "fulfilled", "substantive_relations": "fulfilled",
+                  "generic_titles": "partial", "discipline_labels": "partial", "unobservable": "incomplete"},
+    }
+    performance_checks = []
+    flagged_performance = []
+    task_stage = stages.get("task", {}) if isinstance(stages.get("task"), dict) else {}
+    for requirement in task_stage.get("performance_requirements", []):
+        if not isinstance(requirement, dict):
+            continue
+        kind = requirement.get("kind")
+        status = "not_explicit_in_agent7_output"
+        evidence_ids: list[Any] = []
+        reason = "Agent7未提供该要求的直接覆盖状态"
+        if kind == "activity":
+            status = status_maps["activity"].get(organization.get("activity_status"), "incomplete")
+            evidence_ids = organization.get("activity_segment_ids", [])
+            reason = organization.get("activity_reason", "")
+        elif kind == "summary":
+            status = status_maps["summary"].get(organization.get("summary_status"), "incomplete")
+            evidence_ids = organization.get("summary_segment_ids", [])
+            reason = organization.get("summary_reason", "")
+        elif kind == "questions":
+            evidence_ids = interaction.get("question_segment_ids", [])
+            status = "absent" if not evidence_ids else "observed"
+            reason = "；".join(filter(None, [interaction.get("reason", ""),
+                                              "互动承接=" + str(interaction.get("response_handling", "未知"))]))
+        elif kind == "board":
+            status = status_maps["board"].get(board_level, "incomplete")
+            evidence_ids = [row.get("id") for row in board_stage.get("observations", [])
+                            if isinstance(row, dict)]
+            reason = "Agent7板书内容等级：" + str(board_level or "未知")
+        elif kind == "duration":
+            status = {"none": "fulfilled", "local": "partial", "major": "partial"}.get(
+                organization.get("time_impact"), "not_explicit_in_agent7_output"
+            )
+            reason = organization.get("reason", "")
+        elif kind == "introduction":
+            status = "scored_by_agent7_A"
+        check = {"requirement_id": requirement.get("id"),
+                 "requirement_ids": requirement.get("requirement_ids", []), "kind": kind,
+                 "description": requirement.get("description"), "status": status,
+                 "evidence_ids": evidence_ids, "reason": reason}
+        performance_checks.append(check)
+        if status in {"absent", "partial"}:
+            flagged_performance.append(check)
+
+    task_status = "incomplete" if not task_coverage else (
+        "needs_review" if missed_parts or flagged_performance else "clear"
+    )
+    board_observations = board_stage.get("observations", [])
+    board_findings = [
+        row for row in board_observations
+        if isinstance(row, dict) and row.get("correctness") == "incorrect"
+        and not row.get("correction_image_ids")
+    ] if isinstance(board_observations, list) else []
+    board_status = "incomplete" if not board_stage or board_level == "unobservable" else (
+        "needs_review" if board_findings else "clear"
+    )
+    return {
+        "historical_facts": {"status": fact_status, "findings": fact_findings,
+                             "source": "agent7.score_details.unresolved_errors"},
+        "question_requirements": {"status": task_status, "task_coverage": task_coverage,
+                                  "flagged_parts": missed_parts,
+                                  "performance_requirements": performance_checks,
+                                  "flagged_performance_requirements": flagged_performance,
+                                  "source": "agent7.stages.teaching.task_coverage"},
+        "board_content": {"status": board_status, "observations": board_observations,
+                          "flagged_observations": board_findings,
+                          "source": "agent7.stages.board.observations"},
     }
 
 
@@ -307,6 +426,66 @@ def build_report(
     report["reference_scores"] = facts.get("candidate", {}).get("reference_scores", {})
     report["runtime"]["speaker_role_identification"] = metadata.get("speaker_role_identification")
     report["runtime"]["workflow_engine"] = metadata.get("workflow_engine")
+    chief = raw_modules.get("chief_examiner")
+    chief_review = chief.get("review") if isinstance(chief, dict) else None
+    if isinstance(chief_review, dict):
+        report["chief_examiner"] = chief_review
+        usage = chief.get("usage") or metadata.get("usage", {}).get("chief_examiner")
+        if usage:
+            report["runtime"]["usage"]["agent9"] = usage
+    elif isinstance(chief, dict) and chief.get("status") != "skipped":
+        report["chief_examiner"] = {
+            "status": chief.get("status", "pending"),
+            "model": chief.get("model"),
+            "overall_review": chief.get("overall_review"),
+            "stage_reviews": chief.get("stage_reviews", []),
+            "input_coverage": chief.get("input_coverage", {}),
+            "material_limitations": chief.get("material_limitations", []),
+        }
+        chief_usage = chief.get("usage") or metadata.get("usage", {}).get("chief_examiner")
+        if chief_usage:
+            report["runtime"]["usage"]["agent9"] = chief_usage
+    arbitration_raw = raw_modules.get("arbitration")
+    if isinstance(chief_review, dict):
+        # Keep the legacy field as a view of the merged Agent, including its usage.
+        report["arbitration"] = chief_review
+    elif isinstance(arbitration_raw, dict):
+        arbitration = arbitration_raw.get("arbitration")
+        if isinstance(arbitration, dict):
+            report["arbitration"] = arbitration
+            report["arbitration"]["status"] = arbitration_raw.get("status", arbitration.get("status", "incomplete"))
+        else:
+            report["arbitration"]["status"] = arbitration_raw.get("status", "incomplete")
+            report["arbitration"]["limitations"] = ["仲裁Agent没有返回结构化结果。"]
+        arbitration_usage = arbitration_raw.get("usage") or metadata.get("usage", {}).get("arbitration")
+        if arbitration_usage:
+            report["runtime"]["usage"]["agent10"] = arbitration_usage
+    redline_raw = raw_modules.get("redline_detection", {})
+    political_review = redline_raw.get("risk_review", {}) if isinstance(redline_raw, dict) else {}
+    if not isinstance(political_review, dict):
+        political_review = {}
+    inherited_checks = _agent7_risk_checks(raw_modules.get("teaching_implementation", {}))
+    agent7_raw = raw_modules.get("teaching_implementation", {})
+    if not redline_raw and (not isinstance(agent7_raw, dict) or agent7_raw.get("status", "pending") in {"pending", "skipped"}):
+        risk_status = "pending"
+    else:
+        statuses = [political_review.get("status", "incomplete"),
+                    *(item.get("status", "incomplete") for item in inherited_checks.values())]
+        if "needs_review" in statuses:
+            risk_status = "needs_review"
+        elif all(status == "clear" for status in statuses):
+            risk_status = "clear"
+        elif all(status == "pending" for status in statuses):
+            risk_status = "pending"
+        else:
+            risk_status = "incomplete"
+    report["risk_review"] = {
+        "status": risk_status,
+        "political_education": political_review,
+        "inherited_from_agent7": inherited_checks,
+    }
+    if isinstance(redline_raw, dict) and redline_raw.get("usage"):
+        report["runtime"]["usage"]["redline_detection"] = redline_raw["usage"]
     for agent_id, module, _, maximum in AGENTS:
         raw = raw_modules.get(module, {})
         target = report["agents"][agent_id]
@@ -319,6 +498,7 @@ def build_report(
             or isinstance(raw_evidence, dict) and raw_evidence.get("format") == "agent7_seven_sources"
         ):
             from scoring.agent7_report import populate
+
             populate(target, raw)
             report["summary"]["scores"][agent_id] = target["score"]["value"]
             usage = raw.get("usage") or metadata.get("usage", {}).get(module)
@@ -332,18 +512,6 @@ def build_report(
             }
         evidence, warnings, coverage = _normalise_evidence(module, raw_evidence, facts)
         target["evidence"] = evidence
-        input_resolution = details.get("input_resolution", {})
-        if module == "teaching_design" and isinstance(input_resolution, dict):
-            resolution_status = input_resolution.get("status")
-            resolution_note = input_resolution.get("note")
-            if resolution_status == "blank":
-                warnings.append("教案为空：未进入Agent6正常评分流程，按约定计0分。")
-            elif resolution_status == "readable_ocr":
-                warnings.append("教案存在可读正文，已正常评分；OCR置信度低本身不作为扣分依据。")
-            elif resolution_status == "readable_after_retry":
-                warnings.append("教案正文经原始页重新识别后进入Agent6评分。")
-            elif resolution_status == "ocr_unreadable":
-                warnings.append(str(resolution_note or "OCR识别失败，暂不评分。"))
         target["warnings"] = warnings
         target["input_coverage"] = coverage
         if module in {"professional_identity", "psychological_quality", "thinking"}:
@@ -354,15 +522,6 @@ def build_report(
             }
         rubric = load_rubric("thinking_quality" if module == "thinking" else module)
         target["criteria"] = _criteria(module, details, evidence, rubric)
-        if module == "teaching_implementation":
-            c1 = details.get("c1") or (raw_evidence.get("c1") if isinstance(raw_evidence, dict) else None)
-            if isinstance(c1, dict):
-                # Audit-only subassessment: not a sixth summand of the /35 score.
-                target["c1_subassessment"] = c1
-                target["input_coverage"]["c1"] = {
-                    "version": c1.get("version"), "status": c1.get("status"),
-                    "input_sha256": c1.get("input_sha256"), "counted_in_total": False,
-                }
         score = details.get("score", raw.get("score"))
         if module == "teaching_evaluation" and score is None and details:
             parts = [details.get(key, {}).get("score") for key in ("process_evaluation", "effect_evaluation")]
@@ -399,13 +558,15 @@ def build_report(
                 if isinstance(item, dict) and item.get("limitation"):
                     limitations.append(f"{name}：{item['limitation']}")
             summary = "；".join(parts) if parts else summary
-        if status == "incomplete" and not summary:
+        if status in {"incomplete", "error"} and not summary:
             units = coverage.get("units", {})
             if units.get("failed"):
                 summary = (f"{units['total']}个教学单元中有{len(units['failed'])}个观察失败；"
                            "已保留成功单元的观察，证据不完整，暂不能评分。")
             else:
-                summary = _text(details.get("reason")) or "证据不完整，暂不能评分。"
+                summary = _text(details.get("reason")) or (
+                    "Agent运行失败，原因见 warnings。" if status == "error" else "证据不完整，暂不能评分。"
+                )
             if units.get("unstructured"):
                 summary += f"另有{len(units['unstructured'])}个单元返回非标准观察，已保留待复核。"
         target["assessment"] = {
@@ -417,12 +578,31 @@ def build_report(
             "improvements": _list(details.get("improvement")) + _list(details.get("improvement_suggestions")),
             "confidence": details.get("confidence"),
         }
-        if status == "incomplete" and details.get("reason"):
+        if status in {"incomplete", "error"} and details.get("reason"):
             target["warnings"].append(str(details["reason"]))
         report["summary"]["scores"][agent_id] = score
         usage = raw.get("usage") or metadata.get("usage", {}).get(module)
         if usage:
             report["runtime"]["usage"][agent_id] = usage
+    if isinstance(chief_review, dict):
+        final_assessments = chief.get("final_assessments", {})
+        for agent_id, module, _, _ in AGENTS:
+            reviewed = final_assessments.get(module)
+            if reviewed is None:
+                continue
+            target = report["agents"][agent_id]
+            for field in ("score", "criteria", "sections"):
+                if field in reviewed:
+                    target[field] = reviewed[field]
+            history = chief_review["score_history"][module]
+            target["score_history"] = history
+            review_reason = chief_review["reassessments"][module]["reason"]
+            decision_reasons = [
+                decision["reason"] for decision in chief_review["decisions"]
+                if any(change["target_agent"] == module for change in decision["adjustments"])
+            ]
+            target["assessment"]["summary"] = "\n".join([review_reason, *decision_reasons])
+            report["summary"]["scores"][agent_id] = history["final"]
     incomplete = [agent_id for agent_id, item in report["agents"].items() if item["status"] in {"incomplete", "error"}]
     skipped = [agent_id for agent_id, item in report["agents"].items() if item["status"] == "skipped"]
     report["summary"]["incomplete_agents"] = incomplete
@@ -431,11 +611,17 @@ def build_report(
     if all(isinstance(value, (int, float)) for value in values):
         report["summary"]["total_score"] = round(sum(values), 2)
         report["status"] = "scored"
+        if isinstance(chief_review, dict) and chief_review["human_review_required"]:
+            report["summary"]["provisional"] = True
     elif incomplete:
         report["status"] = "incomplete"
     elif any(item["status"] == "evidence_only" for item in report["agents"].values()):
         report["status"] = "evidence_only"
     elif any(item["status"] == "scored" for item in report["agents"].values()):
         report["status"] = "partial"
+    elif chief and chief.get("status") == "completed":
+        report["status"] = "chief_assessed"
+    elif isinstance(chief, dict) and chief.get("status") == "incomplete":
+        report["status"] = "incomplete"
     return report
 
