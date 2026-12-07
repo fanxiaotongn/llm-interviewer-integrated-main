@@ -1,6 +1,26 @@
-"""Lossless seven-part report adapter. The engine owns capped /35 totals."""
+"""Seven-part report adapter. The engine owns capped /35 totals."""
 import copy
 from agents.agent7_seven.engine import RULES
+
+
+def _reason(row):
+    """Consolidate existing explanations without generating new judgments."""
+    basis = next((row.get(key) for key in ('final_basis', 'basis', 'model_basis')
+                  if isinstance(row.get(key), str) and row[key].strip()), '')
+    parts = []
+    for label, value in (
+        ('', basis),
+        ('区间依据：', row.get('why_not_lower')),
+        ('未进入更高区间：', row.get('why_not_higher')),
+        ('评价局限：', row.get('limitation')),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            continue
+        text = value.strip()
+        if any(text in part for part in parts):
+            continue
+        parts.append(label + text)
+    return '；'.join(part.rstrip('。；;') for part in parts) + ('。' if parts else '')
 
 
 def populate(target, raw):
@@ -31,9 +51,7 @@ def populate(target, raw):
         band = next((b for b in spec['bands'] if b['id'] == row.get('band_id')), {})
         criteria.append({'id': row['id'], 'name': spec['name'], 'score': row['score'],
             'max_score': spec['max_score'], 'level': row.get('band_id'), 'score_range': band.get('range'),
-            'reason': row.get('final_basis', row.get('basis')), 'model_basis': row.get('model_basis', row.get('basis')),
-            'why_not_lower': row.get('why_not_lower'), 'why_not_higher': row.get('why_not_higher'),
-            'limitation': row.get('limitation'),
+            'reason': _reason(row),
             'evidence_ids': [source_map[sid] for sid in row.get('evidence_ids', []) if sid in source_map],
             'original_evidence_ids': row.get('evidence_ids', [])})
     value = details.get('score')
@@ -52,7 +70,7 @@ def populate(target, raw):
                         'identity': {'status': source.get('roles', {}).get('status'),
                                      'excluded_ids': source.get('roles', {}).get('excluded_non_evidential_ids', [])}},
         assessment={'summary': '；'.join(f"{r['id']} {r['score']}：{r['reason']}" for r in criteria) or str(result.get('errors', '')),
-                    'strengths': [], 'observations': [], 'limitations': [r['limitation'] for r in criteria if r.get('limitation')],
+                    'strengths': [], 'observations': [], 'limitations': [r['limitation'] for r in result.get('criteria', []) if r.get('limitation')],
                     'improvements': [], 'confidence': None}, warnings=[])
     if source.get('textbook_retrieval'):
         target['input_coverage']['textbook'] = {'status': source['textbook_retrieval']['status'],

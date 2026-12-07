@@ -10,6 +10,7 @@ from agents.context import build_multimodal_inputs
 from agents.qwen_client import call_json, file_as_audio_data
 from scoring.agent_scorer import load_scoring_rubric, score_module
 from agents.media_observation import normalize
+from agents.media_clip_time import ClipTimeError, clip_time_instruction, observe_clip
 
 
 def build_observation_prompt() -> str:
@@ -44,6 +45,18 @@ def extract(facts: dict[str, Any] | Path, env_file: Path | None = None) -> tuple
     results: list[dict[str, Any]] = []
     usage: dict[str, Any] = {"calls": 0}
     for unit in prepared["inputs"].get("units", []):
+        unit_call_count = 0
+        attempt_usage: list[dict[str, Any]] = []
+        def counted_call(system, content, env):
+            nonlocal unit_call_count
+            unit_call_count += 1
+            try:
+                value, detail = call_json(system, content, env)
+            except Exception as error:
+                attempt_usage.append({"status": "error", "error_type": type(error).__name__})
+                raise
+            attempt_usage.append(detail)
+            return value, detail
         content: list[dict[str, Any]] = []
         audio = unit.get("audio")
         if audio and Path(audio).exists():
@@ -57,7 +70,7 @@ def extract(facts: dict[str, Any] | Path, env_file: Path | None = None) -> tuple
         text = "\n".join([
             prepared["prompt"],
             f"unit_id={unit.get('unit_id')}",
-            f"时间：{unit.get('start')} - {unit.get('end')} 秒",
+            clip_time_instruction(unit),
             "对应转录文本：",
             str(unit.get("transcript", "")),
             "该单元客观测量（仅辅助判断，不机械扣分）：",
@@ -66,10 +79,14 @@ def extract(facts: dict[str, Any] | Path, env_file: Path | None = None) -> tuple
         ])
         content.append({"type": "text", "text": text})
         try:
-            parsed, call_usage = call_json("你是客观的教学语言观察员，只输出合法 JSON。", content, env_file)
+            parsed, call_usage = observe_clip(counted_call, "你是客观的教学语言观察员，只输出合法 JSON。",
+                                              content, env_file, unit, audio)
         except Exception as error:
             parsed = {"status": "error", "error": str(error)}
-            call_usage = {"error": str(error)}
+            call_usage = {"error": str(error), "attempts": attempt_usage}
+            if isinstance(error, ClipTimeError):
+                parsed["rejected_observations"] = error.responses
+                call_usage["duration_check"] = error.duration_check
         parsed = normalize('verbal', parsed, unit)
         row = {"unit_id": unit.get("unit_id"), "observation": parsed}
         results.append(row)
@@ -77,7 +94,7 @@ def extract(facts: dict[str, Any] | Path, env_file: Path | None = None) -> tuple
             artifact = Path(facts['_agent_output_root']) / 'agent4_observations' / (str(unit['unit_id']) + '.json')
             artifact.parent.mkdir(parents=True, exist_ok=True)
             artifact.write_text(json.dumps({'result': row, 'usage': call_usage}, ensure_ascii=False, indent=2), encoding='utf-8')
-        usage["calls"] += 1
+        usage["calls"] += unit_call_count
         usage.setdefault("details", []).append(call_usage)
     return results, usage
 
