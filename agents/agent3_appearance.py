@@ -10,6 +10,7 @@ from agents.context import build_multimodal_inputs
 from agents.qwen_client import call_json, file_as_data_url
 from scoring.agent_scorer import load_scoring_rubric, score_module
 from agents.media_observation import normalize
+from agents.media_clip_time import ClipTimeError, clip_time_instruction, observe_clip
 
 
 # 留出请求 JSON 的余量；服务端对单个 base64 字符串的上限为 28,000,000 字符。
@@ -26,6 +27,8 @@ def _media_content(unit: dict[str, Any], *, force_keyframes: bool = False) -> tu
     for frame in unit.get("frames", []):
         frame_path = frame.get("path") if isinstance(frame, dict) else frame
         if frame_path and Path(frame_path).is_file():
+            if isinstance(frame, dict) and isinstance(frame.get("timestamp"), (int, float)):
+                frames.append({"type": "text", "text": f"以下关键帧对应原视频{frame['timestamp']:.2f}秒。"})
             frames.append({"type": "image_url", "image_url": {"url": file_as_data_url(frame_path)}})
     if frames:
         return frames, "keyframes_due_to_video_size" if video and Path(video).is_file() else "keyframes"
@@ -64,26 +67,39 @@ def extract(facts: dict[str, Any] | Path, env_file: Path | None = None) -> tuple
     for unit in prepared["inputs"].get("units", []):
         input_mode = "unavailable"
         unit_call_count = 0
+        attempt_usage: list[dict[str, Any]] = []
+        def counted_call(system, content, env):
+            nonlocal unit_call_count
+            unit_call_count += 1
+            try:
+                value, detail = call_json(system, content, env)
+            except Exception as error:
+                attempt_usage.append({"status": "error", "error_type": type(error).__name__})
+                raise
+            attempt_usage.append(detail)
+            return value, detail
         try:
             content, input_mode = _media_content(unit)
-            limitation = ("本单元仅提供关键帧；连续动作、眼神变化等无法从静态图像确认时标记 insufficient。"
-                          if input_mode != "video" else "")
-            content.append({"type": "text", "text": f"{prepared['prompt']}\nunit_id={unit.get('unit_id')}\n时间：{unit.get('start')} - {unit.get('end')} 秒。{limitation}只输出 JSON。"})
+            timing = clip_time_instruction(unit, keyframes=input_mode != "video")
+            content.append({"type": "text", "text": f"{prepared['prompt']}\nunit_id={unit.get('unit_id')}\n{timing}只输出 JSON。"})
             try:
-                parsed, call_usage = call_json("你是客观的教学视频观察员，只输出合法 JSON。", content, env_file)
-                unit_call_count += 1
+                parsed, call_usage = observe_clip(counted_call, "你是客观的教学视频观察员，只输出合法 JSON。",
+                                                  content, env_file, unit, unit.get("video"))
             except Exception as video_error:
-                if input_mode != "video" or not unit.get("frames"):
+                if isinstance(video_error, ClipTimeError) or input_mode != "video" or not unit.get("frames"):
                     raise
                 content, _ = _media_content(unit, force_keyframes=True)
-                content.append({"type": "text", "text": f"{prepared['prompt']}\nunit_id={unit.get('unit_id')}\n时间：{unit.get('start')} - {unit.get('end')} 秒。本单元使用关键帧；连续动作无法确认时标记 insufficient。只输出 JSON。"})
-                parsed, call_usage = call_json("你是客观的教学视频观察员，只输出合法 JSON。", content, env_file)
-                unit_call_count += 2
                 input_mode = "keyframes_after_video_error"
+                content.append({"type": "text", "text": f"{prepared['prompt']}\nunit_id={unit.get('unit_id')}\n{clip_time_instruction(unit, keyframes=True)}只输出 JSON。"})
+                parsed, call_usage = observe_clip(counted_call, "你是客观的教学视频观察员，只输出合法 JSON。",
+                                                  content, env_file, unit, unit.get("video"))
                 call_usage = {**call_usage, "video_fallback": type(video_error).__name__}
         except Exception as error:
             parsed = {"status": "error", "error": str(error)}
-            call_usage = {"error": str(error)}
+            call_usage = {"error": str(error), "attempts": attempt_usage}
+            if isinstance(error, ClipTimeError):
+                parsed["rejected_observations"] = error.responses
+                call_usage["duration_check"] = error.duration_check
         parsed = normalize('appearance', parsed, unit)
         row = {"unit_id": unit.get("unit_id"), "input_mode": input_mode, "observation": parsed}
         results.append(row)
@@ -91,8 +107,7 @@ def extract(facts: dict[str, Any] | Path, env_file: Path | None = None) -> tuple
             artifact = Path(facts['_agent_output_root']) / 'agent3_observations' / (str(unit['unit_id']) + '.json')
             artifact.parent.mkdir(parents=True, exist_ok=True)
             artifact.write_text(json.dumps({'result': row, 'usage': call_usage}, ensure_ascii=False, indent=2), encoding='utf-8')
-        if input_mode != "unavailable":
-            usage["calls"] += unit_call_count
+        usage["calls"] += unit_call_count
         usage.setdefault("details", []).append(call_usage)
     return results, usage
 
