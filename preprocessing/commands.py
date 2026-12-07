@@ -14,7 +14,7 @@ def _add_candidate_paths(parser: argparse.ArgumentParser) -> None:
 
 
 def semantic_segmentation(args: argparse.Namespace) -> int:
-    from preprocessing.prepare_dataset import build_facts, build_unit_assets
+    from preprocessing.prepare_dataset import build_facts, build_unit_assets, build_semantic_segmentation_prompt
     from preprocessing.repository import CandidateFileRepository
     from preprocessing.semantic_segmentation import (
         call_text_model, parse_json, repair_local_alignment_defects,
@@ -25,25 +25,40 @@ def semantic_segmentation(args: argparse.Namespace) -> int:
     work = processed / "_work"
     prompt_file = work / "semantic_segmentation_prompt.json"
     draft_file = work / "teaching_events_draft.json"
-    if not prompt_file.exists() or not draft_file.exists():
+    if not draft_file.exists():
         raise FileNotFoundError("run run_preprocessing.py first")
+    draft = json.loads(draft_file.read_text(encoding="utf-8"))
+    formal_file = work / "teaching_events.json"
+    raw_file = work / "semantic_segmentation_raw.txt"
+    if args.segmentation_only and args.assets_only:
+        raise ValueError("--segmentation-only cannot be combined with --assets-only")
+    if not args.assets_only and not args.dry_run and formal_file.exists():
+        raise FileExistsError("正式事件已存在；请使用新的--output-root，不覆盖旧切分。")
+    if not args.assets_only and not args.reuse_raw:
+        if raw_file.exists():
+            raise FileExistsError("该目录已有模型原始返回；用新目录运行或显式--reuse-raw，不自动重复调用。")
+        prompt = build_semantic_segmentation_prompt(draft)
+        prompt_file.write_text(json.dumps(prompt, ensure_ascii=False, indent=2), encoding="utf-8")
+    else:
+        prompt = json.loads(prompt_file.read_text(encoding="utf-8")) if prompt_file.exists() else {}
     if args.dry_run:
         print(prompt_file)
         return 0
-
-    draft = json.loads(draft_file.read_text(encoding="utf-8"))
-    formal_file = work / "teaching_events.json"
     if args.assets_only:
         formal = json.loads(formal_file.read_text(encoding="utf-8"))
     else:
-        raw_file = work / "semantic_segmentation_raw.txt"
         if args.reuse_raw:
-            raw, usage = raw_file.read_text(encoding="utf-8"), {"reused_saved_response": True}
+            usage_file = work / "semantic_segmentation_usage.json"
+            usage = json.loads(usage_file.read_text(encoding="utf-8")) if usage_file.exists() else {}
+            usage.update(reused_saved_response=True, validation_generation_calls=0)
+            raw = raw_file.read_text(encoding="utf-8")
         else:
             raw, usage = call_text_model(prompt_file, args.env)
         work.mkdir(parents=True, exist_ok=True)
         if not args.reuse_raw:
             raw_file.write_text(raw, encoding="utf-8")
+        (work / "semantic_segmentation_usage.json").write_text(
+            json.dumps(usage, ensure_ascii=False, indent=2), encoding="utf-8")
         parsed = repair_missing_short_turns(parse_json(raw), draft)
         try:
             formal = validate_and_materialize(parsed, draft)
@@ -56,15 +71,25 @@ def semantic_segmentation(args: argparse.Namespace) -> int:
             formal = validate_and_materialize(repaired, draft)
         formal["metadata"]["usage"] = usage
         formal["metadata"]["raw_output_path"] = str(raw_file.resolve())
+        formal["metadata"]["prompt"] = prompt.get("metadata", {"standard_version": "legacy_or_unknown"})
+        formal["metadata"]["validation_scope"] = "text_segmentation_only"
+        formal["metadata"]["media_ready"] = False
         formal_file.write_text(json.dumps(formal, ensure_ascii=False, indent=2), encoding="utf-8")
 
     candidate = CandidateFileRepository(args.data_root).load_candidate(args.candidate_id)
-    build_unit_assets(candidate, formal["teaching_units"], processed / "unit_assets")
+    if not args.segmentation_only:
+        build_unit_assets(candidate, formal["teaching_units"], processed / "unit_assets")
+    facts = build_facts(candidate, processed)
+    if args.segmentation_only:
+        facts["quality"] = {"status": "not_checked", "scope": "text_segmentation_only",
+                            "reason": "仅验证文字切分；未生成或验收本次单元媒体，不能直接作为完整评分输入。"}
+        facts["metadata"]["segmentation_only"] = True
     (processed / "facts.json").write_text(
-        json.dumps(build_facts(candidate, processed), ensure_ascii=False, indent=2, default=str),
+        json.dumps(facts, ensure_ascii=False, indent=2, default=str),
         encoding="utf-8",
     )
-    print(f"wrote {len(formal['events'])} formal teaching events and regenerated assets")
+    print(f"wrote {len(formal['events'])} formal teaching events; " +
+          ("text only, media not generated, evaluation not run" if args.segmentation_only else "regenerated assets"))
     return 0
 
 
@@ -86,6 +111,10 @@ def event_quality(args: argparse.Namespace) -> int:
     if facts_path.exists():
         facts = json.loads(facts_path.read_text(encoding="utf-8"))
         facts["quality"] = report
+        event_metadata = facts.get("events", {}).get("metadata")
+        if isinstance(event_metadata, dict):
+            event_metadata["media_ready"] = report["status"] == "passed"
+            event_metadata["validation_scope"] = "text_and_media" if report["status"] == "passed" else "media_validation_failed"
         facts_path.write_text(json.dumps(facts, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"status={report['status']}; events={report['event_count']}; output={output}")
     if report["issues"]:
@@ -132,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     semantic.add_argument("--dry-run", action="store_true")
     semantic.add_argument("--assets-only", action="store_true", help="reuse formal events and rebuild media only")
     semantic.add_argument("--reuse-raw", action="store_true", help="validate a saved model response without another API call")
+    semantic.add_argument("--segmentation-only", action="store_true", help="save text events and facts without generating media or scoring")
     quality = stages.add_parser("event-quality", help="validate teaching events and unit media")
     _add_candidate_paths(quality)
     sound = stages.add_parser("audio", help="calculate waveform metrics and merge into facts.json")

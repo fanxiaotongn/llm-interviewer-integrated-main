@@ -12,7 +12,9 @@ def validate_role_sources(stage, value, context):
     def walk(node):
         if isinstance(node, dict):
             for key, child in node.items():
-                if key in ('question_segment_ids', 'answer_segment_ids', 'final_answer_segment_ids', 'correction_segment_ids') and isinstance(child, list):
+                if key in ('question_segment_ids', 'answer_segment_ids', 'final_answer_segment_ids', 'correction_segment_ids',
+                           'task_segment_ids', 'process_segment_ids', 'output_segment_ids',
+                           'feedback_segment_ids', 'closure_segment_ids') and isinstance(child, list):
                     invalid = []
                     valid_questions = []
                     for sid in child:

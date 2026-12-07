@@ -5,6 +5,7 @@ from pathlib import Path
 from .contracts import SCHEMAS
 from ..c1.contracts import SCHEMAS as C1_SCHEMAS
 from ..c1.source_quotes import evidence_transport
+from ..c1.transport import encode as encode_c1, VERSION as C1_TRANSPORT_VERSION
 from .verdict_transport import output_schema as verdict_output_schema
 
 HERE = Path(__file__).resolve().parent
@@ -130,7 +131,7 @@ def _c1_schema(name, c1_task):
         skeleton['goal_id'] = goal['id']
         skeleton['parts'] = [dict(copy.deepcopy(template['parts'][0]), part_id=p['id']) for p in goal['parts']]
         schema['goals'].append(skeleton)
-    return evidence_transport(schema)
+    return encode_c1(evidence_transport(schema))
 
 def _teaching_schema(schema, blueprint):
     coverage_template = schema['task_coverage'][0]
@@ -156,6 +157,8 @@ def build_merged_prompt(transport, parts, context, knowledge, stages, c1):
               'task是首次只看题目得到的固定输入，禁止在输出中生成task或content_tasks，'
               '禁止重命名G/P编号、增加目标或拆分部件。')
     system += SHARED_DISCIPLINE
+    if c1.get('event_context'):
+        system += '\n' + (HERE.parent / 'prompts/event_evidence.md').read_text(encoding='utf-8')
     for part in parts:
         system += f'\n\n===== 子任务 {part}（输出键：" {part} "）=====\n'
         if part.startswith('c1_'):
@@ -163,6 +166,14 @@ def build_merged_prompt(transport, parts, context, knowledge, stages, c1):
         system += _part_instruction(part)
     system += ('\n\n只输出一个JSON对象，顶层键恰好为：' + '、'.join(parts)
                + '。每个键的值必须严格符合 output_schema 中对应子结构；不要额外包裹，不要输出解释过程。')
+    system += ('\n【C1传输结构】c1_assess/c1_review本次使用两个并列字典：'
+               'goals_by_id以固定G编号为键，只填目标层元数据，不嵌入parts；'
+               'parts_by_id以全部固定P编号为键，填写各部件的证据、含义与判断。'
+               '不要输出goals数组，也不要把P编号写成数组中的属性。'
+               '程序严格按首次题目蓝图将部件装回原目标，不能改变G/P编号或所属关系。'
+               '评分标准中goal/part的语义要求全部保留；所有目标仍在本次同一回复完成。'
+               '对象用{}、数组用[]，不得在数组内部直接写"P02":这样的键值对；'
+               '空集合按output_schema的原类型填写，不省略必要字段。')
     schema = {}
     for part in parts:
         schema[part] = _c1_schema(part, c1['task']) if part.startswith('c1_') else verdict_output_schema(part, SCHEMAS[part])
@@ -187,13 +198,15 @@ def build_merged_prompt(transport, parts, context, knowledge, stages, c1):
                '才可判loss_level=major；support/detail、fulfilled part、背景或可替代例子绝不能作为major依据。'
                '若错误报告major，必须按task_blueprint逐项核对后重判overall_impact、major_goal_ids及C1分档；'
                '不能只把major标签改小而保留与之矛盾的分数或理由。')
-    payload = {'question': context['question'], 'output_schema': schema,
+    payload = {'question': context['question'], 'output_schema': schema, 'c1_transport_version': C1_TRANSPORT_VERSION,
                'classroom': context['teaching'], 'teaching_time': context['teaching_stage'],
                'references': knowledge['references'], 'rubric': rules, 'c1_task': c1['task'],
                'task': c1['fixed_task'], 'subtask_order': parts,
                'active_boundaries': {k: v for k, v in c1['active_rules']['v2_boundaries'].items()
                                      if not k.startswith('C1_')},
                'active_content_caps': c1['active_rules']['content_caps']}
+    if c1.get('event_context'):
+        payload['teaching_process'] = c1['event_context']
     available = {name: stages[name] for name in
                  ('fact_scan', 'c1_assess', 'teaching', 'defense_analysis',
                   'fact_verify', 'defense_review', 'c1_review') if name in stages and name not in parts}

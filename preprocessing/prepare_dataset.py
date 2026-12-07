@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
+from copy import deepcopy
 
 from workflow.state import CandidateRecord, EventAsset
 from preprocessing.repository import CandidateFileRepository
@@ -192,6 +194,13 @@ EVENT_TYPES = (
     "summary_closure",
 )
 
+EVENT_SEGMENTATION_VERSION = "teaching_events_v1_20261207"
+EVENT_SCOPES = ("instructional", "exam_management", "mixed", "unclear")
+PHASE_TYPES = (
+    "question", "response", "wait", "feedback", "lecture", "summary", "board",
+    "resource", "activity", "homework", "opening", "management",
+)
+
 EVENT_HINTS = (
     ("opening", ("同学们好", "大家好", "上课", "今天我们")),
     ("feedback_response", ("回答得", "说得很好", "非常棒", "很好", "不错")),
@@ -264,26 +273,22 @@ def build_teaching_event_draft(
     }
 
 
-def build_semantic_segmentation_prompt(draft: dict[str, Any]) -> dict[str, str]:
+def build_semantic_segmentation_prompt(draft: dict[str, Any]) -> dict[str, Any]:
     """为教学事件语义归并生成可审计的 Prompt，不直接调用模型。"""
-    events = []
+    items_by_index = {}
     for event in draft.get("events", []):
-        events.append({
-            "draft_id": event["event_id"],
-            "start": event["start"],
-            "end": event["end"],
-            "text": event["transcript"],
-            "type_hint": event["event_type"],
-            "transcript_items": [
-                {
-                    "item_index": item["index"],
-                    "start": item["start"],
-                    "end": item["end"],
-                    "text": item["text"],
-                }
-                for item in event.get("transcript_items", [])
-            ],
-        })
+        for item in event.get("transcript_items", []):
+            source = {"item_index": item["index"], "start": item["start"],
+                      "end": item["end"], "text": item["text"]}
+            for key in ("speaker", "boundary_clipped"):
+                if key in item:
+                    source[key] = item[key]
+            if item.get("role") in ("candidate", "interviewer"):
+                source["role"] = item["role"]
+            if source["item_index"] in items_by_index:
+                raise ValueError("duplicate source index in segmentation draft")
+            items_by_index[source["item_index"]] = source
+    source_items = sorted(items_by_index.values(), key=lambda item: (item["start"], item["end"]))
     output_schema = {
         "events": [
             {
@@ -295,8 +300,9 @@ def build_semantic_segmentation_prompt(draft: dict[str, Any]) -> dict[str, str]:
                 "unit_title": "导入与问题引领",
                 "unit_type": "opening|content_exploration|practice_interaction|summary|homework|other",
                 "item_indices": [30, 31],
+                "scope": "instructional|exam_management|mixed|unclear",
                 "phases": [
-                    {"type": "question|wait|feedback|lecture|summary|board|resource|activity", "start": 0.0, "end": 0.0}
+                    {"type": "|".join(PHASE_TYPES), "item_indices": [30], "notes": "实际行为或复合功能"}
                 ],
                 "notes": "归并或拆分依据",
             }
@@ -308,33 +314,18 @@ def build_semantic_segmentation_prompt(draft: dict[str, Any]) -> dict[str, str]:
         "每个细粒度事件必须携带所属教学组织单元的信息。"
         "输出必须是严格合法 JSON。"
     )
-    user = f"""请对以下试讲事件初稿进行层级化语义切分。
-
-第一层是教学组织单元，第二层是细粒度教学事件。请在每个事件中填写 unit_id、unit_title 和 unit_type，程序会据此汇总第一层。
-教学组织单元用于回答“这一段课在教学组织上属于什么环节”，通常形成约 6-8 个单元，
-但不要为了凑数量强行切分。只有教学目的、内容主题、任务或组织方式发生明显变化时，
-才开始新的教学组织单元。
-细粒度教学事件用于精确定位评分证据，可以保留提问、反馈、讲解、活动等变化。
-相邻的提问—模拟回答—反馈—补充讲解，如果仍服务于同一个教学目的，可以属于同一个教学组织单元。
-
-事件类型只能使用：
-{json.dumps(EVENT_TYPES, ensure_ascii=False)}
-
-要求：
-1. 事件按时间升序，不得重叠。
-2. 每个 item_index 必须恰好被一个正式事件使用；可以在同一个 draft 内拆分。
-3. start/end 必须覆盖该事件所使用 item 的实际时间范围。
-4. 每个细粒度事件必须归属于一个教学组织单元；相邻且属于同一教学组织单元的事件必须使用相同 unit_id。
-5. 每个 item_index 必须恰好出现在一个细粒度事件中。
-6. unit_id 应按时间连续出现，不得先属于 unit_001、再跳到 unit_002、又回到 unit_001。
-7. 只有当提问、等待、反馈、讲授或总结具有独立评分意义时，才拆成独立细粒度事件。
-8. 只输出符合以下结构的 JSON：
-{json.dumps(output_schema, ensure_ascii=False, indent=2)}
-
-事件初稿：
-{json.dumps(events, ensure_ascii=False, indent=2)}
-"""
-    return {"system": system, "user": user}
+    instruction = (Path(__file__).parent / "prompts" / "teaching_event_segmentation.md").read_text(encoding="utf-8")
+    user = (instruction + "\n\n事件类型只能使用：\n" + json.dumps(EVENT_TYPES, ensure_ascii=False)
+            + "\n\n输出结构（枚举选一个值；不输出phase时间）：\n" + json.dumps(output_schema, ensure_ascii=False, indent=2)
+            + "\n\n完整原始转写片段（已移除规则初稿分组与类型提示，请独立建立语义边界）：\n"
+            + json.dumps(source_items, ensure_ascii=False, indent=2))
+    fingerprint = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return {"system": system, "user": user, "metadata": {
+        "standard_version": EVENT_SEGMENTATION_VERSION,
+        "instruction_sha256": fingerprint(instruction),
+        "source_sha256": fingerprint(json.dumps(source_items, ensure_ascii=False, sort_keys=True)),
+        "prompt_sha256": fingerprint(json.dumps({"system": system, "user": user}, ensure_ascii=False, sort_keys=True)),
+    }}
 
 
 def _run_media_command(command: list[str]) -> None:
@@ -752,6 +743,7 @@ def build_facts(
         },
         "events": {
             "status": status,
+            "metadata": deepcopy(formal.get("metadata", {})) if isinstance(formal, dict) else {},
             "items": event_items,
         },
         "teaching_units": {
@@ -999,6 +991,10 @@ def _compact_event(row: dict[str, Any], output_dir: Path) -> dict[str, Any]:
         "end": row.get("end"),
         "duration": row.get("duration"),
         "transcript_item_indices": item_indices,
+        "phases": deepcopy(row.get("phases", [])),
+        "scope": row.get("scope", "unclear"),
+        "notes": row.get("notes", ""),
+        "annotations": deepcopy(row.get("annotations", [])),
     }
     if assets:
         compact["assets"] = {

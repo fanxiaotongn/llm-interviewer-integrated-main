@@ -49,10 +49,73 @@ def parse_json(content: str) -> dict:
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", content, re.S | re.I)
     if fenced:
         content = fenced.group(1)
-    result = json.loads(content, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+    result = _decoder().decode(content)
     if not isinstance(result, dict):
         raise ModelError("模型根节点必须是JSON对象")
     return result
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate JSON key: ' + key)
+        result[key] = value
+    return result
+
+
+def _decoder():
+    return json.JSONDecoder(object_pairs_hook=_unique_object,
+        parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+
+
+def complete_object_prefix(content):
+    """Read only complete leading members, stopping at the first malformed value.
+
+    Never balance brackets, append guessed values or scan beyond a broken member.
+    Extracted subcontracts must still pass all source and scoring validation.
+    """
+    if not isinstance(content, str):
+        return {}
+    text = content.strip()
+    fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S | re.I)
+    if fenced:
+        text = fenced.group(1).strip()
+    if not text.startswith('{'):
+        return {}
+    decoder, result, pos = _decoder(), {}, 1
+    while True:
+        pos = _skip_space(text, pos)
+        try:
+            key, end = decoder.raw_decode(text, pos)
+            if not isinstance(key, str) or key in result:
+                return {}  # ambiguous root keys are never reused
+            end = _skip_space(text, end)
+            if end >= len(text) or text[end] != ':':
+                return result
+            value, end = decoder.raw_decode(text, _skip_space(text, end + 1))
+            end = _skip_space(text, end)
+            if end >= len(text) or text[end] not in ',}':
+                return result
+            result[key] = value
+            if text[end] == '}':
+                return result
+            pos = end + 1
+        except (ValueError, TypeError):
+            return result
+
+
+def _skip_space(text, pos):
+    while pos < len(text) and text[pos] in ' \t\r\n':
+        pos += 1
+    return pos
+
+
+def json_error_details(error):
+    detail = {'message': str(error)}
+    if isinstance(error, json.JSONDecodeError):
+        detail.update(line=error.lineno, column=error.colno, position=error.pos)
+    return detail
 
 
 def endpoint(base: str) -> str:
@@ -118,10 +181,11 @@ def call_model(stage: str, system: str, user: str, images: list[dict] | None = N
                 raise error
             try:
                 parsed = parse_json(answer)
-            except (ValueError, TypeError, ModelError):
-                error = ModelError(f"{stage}返回不是有效JSON；原始返回另存，不发布分数")
+            except (ValueError, TypeError, ModelError) as parse_error:
+                detail = json_error_details(parse_error)
+                error = ModelError(f"{stage}返回不是有效JSON：{detail['message']}；原始返回另存，不发布分数")
                 error.partial_response = {"content": answer, "finish_reason": finish, "model": model,
-                                          "max_output_tokens": max_tokens, "usage": usage}
+                                          "max_output_tokens": max_tokens, "usage": usage, 'json_error': detail}
                 raise error from None
             return parsed, {"model": model, "request_attempts": attempt + 1,
                             "max_output_tokens": max_tokens, "usage": usage}

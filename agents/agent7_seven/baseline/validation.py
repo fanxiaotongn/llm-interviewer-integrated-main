@@ -98,6 +98,13 @@ def organization(value, tids):
         require(bool(value['activity_segment_ids']), 'claimed activity needs classroom source')
     if value['summary_status'] != 'absent':
         require(bool(value['summary_segment_ids']), 'claimed summary needs classroom source')
+    chains = value.get('activity_chains', [])
+    indexed(chains)
+    for chain in chains:
+        explanation(chain, 'task'); explanation(chain, 'theme_link_reason'); explanation(chain, 'reason')
+        for field in ('task_segment_ids', 'process_segment_ids', 'output_segment_ids',
+                      'feedback_segment_ids', 'closure_segment_ids'):
+            ids(chain.get(field), tids, 'activity chain ' + field, field == 'task_segment_ids')
 
 def queries(rows):
     require(isinstance(rows, list) and len(rows) <= 6, 'lookup_queries maximum 6')

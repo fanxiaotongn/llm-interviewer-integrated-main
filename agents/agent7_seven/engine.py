@@ -81,7 +81,7 @@ def aggregate(base, c1_stages):
     return result
 
 
-def evaluate(context, roles, images, knowledge, *, model_call=call_model, retrieve=None, persist=None):
+def evaluate(context, roles, images, knowledge, *, model_call=call_model, retrieve=None, persist=None, event_context=None):
     """Four calls per lesson: c1_task (front) -> assess -> board -> audit.
 
     c1_task fixes one question-only blueprint that anchors both C1 and the other
@@ -100,7 +100,7 @@ def evaluate(context, roles, images, knowledge, *, model_call=call_model, retrie
     task = fixed_task(cstages['c1_task'])
     persist('stages', 'task', task)
     c1 = {'task': cstages['c1_task'], 'context': ccontext, 'rules': C1_RULES,
-          'blueprint': fixed_tasks, 'fixed_task': task, 'active_rules': RULES}
+          'blueprint': fixed_tasks, 'fixed_task': task, 'active_rules': RULES, 'event_context': event_context}
 
     def model(stage, system, user, submitted_images=None):
         system += ('\n统一身份是已确认输入，禁止重新分配。历史命题只取candidate原话；'
@@ -124,6 +124,10 @@ def evaluate(context, roles, images, knowledge, *, model_call=call_model, retrie
     result.setdefault('calls', {}).update(cusage)
     result['input_sha256'] = object_hash(context)
     result['role_input_sha256'] = roles['input_sha256']
+    if event_context:
+        result['teaching_process'] = copy.deepcopy(event_context)
+        result.setdefault('integration', {}).update(event_evidence_version=event_context['version'],
+            event_context_sha256=event_context['sha256'], event_context_in_text_assessment=True)
     result['excluded_non_evidential_segments'] = copy.deepcopy(context.get('excluded_segments', []))
     for row in context.get('excluded_segments', []):
         result.setdefault('source_index', {})[row['id']] = {'kind': 'unattributed_non_evidential', **row}

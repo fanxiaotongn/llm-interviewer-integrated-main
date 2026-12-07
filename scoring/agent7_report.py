@@ -1,6 +1,7 @@
 """Seven-part report adapter. The engine owns capped /35 totals."""
 import copy
 from agents.agent7_seven.engine import RULES
+from agents.agent7_seven.evidence_findings import collect_findings, summarize_findings
 
 
 def _reason(row):
@@ -23,12 +24,8 @@ def _reason(row):
     return '；'.join(part.rstrip('。；;') for part in parts) + ('。' if parts else '')
 
 
-def populate(target, raw):
-    details = raw.get('score_details') or {}
-    source = raw.get('evidence') or {}
-    context = source.get('context') or {}
-    result = source.get('engine_result') or details
-    status = raw.get('status', 'incomplete')
+def _legacy_sources(source, context):
+    """Preserve the older report contract when there is no event context."""
     evidence, source_map = [], {}
     for stage in ('teaching', 'defense'):
         for row in context.get(stage, []):
@@ -44,7 +41,25 @@ def populate(target, raw):
             'direction': None, 'status': 'observed', 'source': {'stage': 'teaching', 'modality': 'image',
                 'start': row['timestamp'], 'end': None, 'asset': row['path'], 'assets': [row['path']], 'ranges': []},
             'quote': None, 'observation': None, 'interpretation': None, 'notes': [], 'confidence': None})
+    return evidence, source_map
+
+
+def populate(target, raw):
+    details = raw.get('score_details') or {}
+    source = raw.get('evidence') or {}
+    context = source.get('context') or {}
+    result = source.get('engine_result') or details
+    status = raw.get('status', 'incomplete')
+    event_context = source.get('teaching_process') or result.get('teaching_process')
+    findings = collect_findings(result, event_context) if event_context else []
     specs = {r['id']: r for r in RULES['criteria']}
+    source_map = {}
+    if event_context:
+        evidence = summarize_findings(findings, event_context, context, source.get('board_images', []))
+        for entry in evidence:
+            entry['criterion_name'] = specs[entry['criterion_id']]['name']
+    else:
+        evidence, source_map = _legacy_sources(source, context)
     criteria = []
     for row in result.get('criteria', []):
         spec = specs[row['id']]
@@ -54,6 +69,14 @@ def populate(target, raw):
             'reason': _reason(row),
             'evidence_ids': [source_map[sid] for sid in row.get('evidence_ids', []) if sid in source_map],
             'original_evidence_ids': row.get('evidence_ids', [])})
+        if event_context:
+            linked = [e for e in evidence if e['criterion_id'] == row['id']]
+            criteria[-1]['evidence_ids'] = [e['id'] for e in linked]
+            criteria[-1]['related_unit_ids'] = list(dict.fromkeys(u['id'] for e in linked for u in e['units']))
+            if row['id'] == 'C3':
+                errors = [f['analysis'] for f in findings if f['kind'] == 'knowledge_review' and f.get('status') == 'confirmed_error']
+                if errors:
+                    criteria[-1]['reason'] += '具体知识核查：' + '；'.join(errors) + '。'
     value = details.get('score')
     if isinstance(value, dict): value = value.get('value')
     if status != 'scored': value = None
@@ -72,6 +95,17 @@ def populate(target, raw):
         assessment={'summary': '；'.join(f"{r['id']} {r['score']}：{r['reason']}" for r in criteria) or str(result.get('errors', '')),
                     'strengths': [], 'observations': [], 'limitations': [r['limitation'] for r in result.get('criteria', []) if r.get('limitation')],
                     'improvements': [], 'confidence': None}, warnings=[])
+    if status in ('error', 'failed', 'incomplete'):
+        target['warnings'] = [str(error.get('message', error)) if isinstance(error, dict) else str(error)
+                              for error in result.get('errors', [])]
+    if event_context:
+        target.pop('evidence_findings', None)
+        target['evidence_format'] = 'unit_observation_summary_v1'
+        target['teaching_process'] = {key: copy.deepcopy(event_context.get(key)) for key in ('version', 'sha256', 'units')}
+        target['teaching_process'].update(event_count=len(event_context['events']), artifact='agent7_seven/teaching_process.json')
+        target['input_coverage']['events'] = {'units': len(event_context['units']), 'events': len(event_context['events']),
+            'sha256': event_context['sha256'], 'version': event_context['version'],
+            'source_catalog': 'agent7_seven/evaluation.json#/source_index', 'evidence_display': 'unit_observation_summary_v1'}
     if source.get('textbook_retrieval'):
         target['input_coverage']['textbook'] = {'status': source['textbook_retrieval']['status'],
             'collection': source['textbook_retrieval']['collection'],

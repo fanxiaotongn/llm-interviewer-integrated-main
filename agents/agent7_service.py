@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 
 from agents.agent7_seven.engine import evaluate as score_seven, RULES
-from agents.agent7_seven.baseline.clients import call_model, load_env, output_budget
+from agents.agent7_seven.baseline.clients import call_model, load_env, output_budget, ModelError
+from agents.agent7_seven.c1.transport import VERSION as C1_TRANSPORT_VERSION
 from agents.agent7_seven.baseline.frame_selection import select_board_frames
 from agents.agent7_seven.baseline.retrieval import KnowledgeBase
 from agents.agent7_seven.shared_input import require_ready, object_hash
 from preprocessing.interview_identity.shared import prepare
+from agents.agent7_seven.event_context import build_event_context
 
 
 def _write(root, folder, name, value):
@@ -50,11 +52,14 @@ def score(evidence, env_file=None, *, facts=None):
 def evaluate(facts, env_file=None, *, model_call=None, knowledge_factory=None):
     load_env(env_file)
     context, roles, images = inputs(facts, env_file)
+    event_context = build_event_context(facts, context)
     artifact = Path(facts['_agent_output_root']) / 'agent7_seven' if facts.get('_agent_output_root') else None
     if artifact and artifact.exists():
         raise ValueError('Agent7产物目录已存在；请指定新的输出目录，不覆盖旧成绩')
     persist = lambda folder, name, value: _write(artifact, folder, name, value)
     persist('', 'input', context); persist('', 'roles', roles); persist('', 'board_images', images)
+    if event_context:
+        persist('', 'teaching_process', event_context)
     runtime_root = Path(__file__).parent / 'agent7_seven'
     runtime_files = {str(p.relative_to(runtime_root)): hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in runtime_root.rglob('*') if p.is_file() and '__pycache__' not in p.parts}
@@ -62,7 +67,8 @@ def evaluate(facts, env_file=None, *, model_call=None, knowledge_factory=None):
                                    'files': runtime_files, 'main_workflow_connected': True})
     persist('', 'runtime_configuration', {'normal_generation_calls': 4,
         'output_budgets': {s: output_budget(s) for s in ('c1_task', 'assess', 'board', 'audit')},
-        'identity_shared': True, 'historical_scores_used': False})
+        'identity_shared': True, 'historical_scores_used': False,
+        'c1_transport_version': C1_TRANSPORT_VERSION, 'json_recovery': 'validated_complete_prefix_once'})
     if not images:
         raise ValueError('缺少可观察板书帧，不能生成完整35分成绩')
     requests = []
@@ -70,7 +76,16 @@ def evaluate(facts, env_file=None, *, model_call=None, knowledge_factory=None):
         print('Agent7', stage, 'calling', flush=True)
         persist('actual_prompts', f'{len(requests)+1:02d}_{stage}', {'system': system, 'user': user})
         requests.append({'stage': stage})
-        value, usage = (model_call or call_model)(stage, system, user, submitted_images)
+        try:
+            value, usage = (model_call or call_model)(stage, system, user, submitted_images)
+        except ModelError as error:
+            partial = getattr(error, 'partial_response', None)
+            usage = {key: partial[key] for key in ('model', 'max_output_tokens', 'usage') if key in (partial or {})}
+            usage.update(status='error', error=str(error))
+            requests[-1]['usage'] = usage
+            persist('actual_responses', f'{len(requests):02d}_{stage}',
+                    {'error': str(error), 'raw_response': partial, 'usage': usage})
+            raise
         requests[-1]['usage'] = usage
         persist('actual_responses', f'{len(requests):02d}_{stage}', {'response': value, 'usage': usage})
         return value, usage
@@ -94,7 +109,8 @@ def evaluate(facts, env_file=None, *, model_call=None, knowledge_factory=None):
                 active['targeted_retrieval'].append({'stage': stage, **query, 'reference_ids': ids})
             persist('', 'knowledge', active)
         persist('', 'knowledge', knowledge)
-        result = score_seven(context, roles, images, knowledge, model_call=model, retrieve=retrieve, persist=persist)
+        result = score_seven(context, roles, images, knowledge, model_call=model, retrieve=retrieve,
+                             persist=persist, event_context=event_context)
     result.setdefault('integration', {})['main_workflow_connected'] = True
     persist('', 'evaluation', result)
     persist('', 'calls', requests)
@@ -109,4 +125,5 @@ def evaluate(facts, env_file=None, *, model_call=None, knowledge_factory=None):
     return {'status': 'error' if result['status'] == 'failed' else result['status'], 'score_details': details,
             'evidence': {'format': 'agent7_seven_sources', 'context': context, 'roles': roles,
                          'board_images': images, 'textbook_retrieval': knowledge,
+                         'teaching_process': event_context,
                          'engine_result': result}}, usage

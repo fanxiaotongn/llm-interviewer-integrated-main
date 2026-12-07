@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import urllib.request
@@ -13,7 +14,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from preprocessing.prepare_dataset import EVENT_TYPES
+from preprocessing.prepare_dataset import EVENT_TYPES, EVENT_SCOPES, PHASE_TYPES
 
 
 JSON_FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
@@ -63,6 +64,7 @@ def call_text_model(prompt_file: Path, env_file: Path | None = None) -> tuple[st
             {"role": "user", "content": prompt["user"]},
         ],
         "temperature": 0.0,
+        "max_tokens": int(os.getenv("TEACHING_EVENT_MAX_OUTPUT_TOKENS", "8192")),
         "stream": False,
     }
     request = urllib.request.Request(
@@ -75,6 +77,7 @@ def call_text_model(prompt_file: Path, env_file: Path | None = None) -> tuple[st
         body = json.loads(response.read().decode("utf-8"))
     content = body["choices"][0]["message"]["content"]
     usage = body.get("usage", {})
+    usage.update(model=model, request_attempts=1, finish_reason=body["choices"][0].get("finish_reason"))
     return str(content), usage
 
 
@@ -181,8 +184,8 @@ def repair_local_alignment_defects(parsed: dict[str, Any], draft: dict[str, Any]
             old_start, old_end = float(row["start"]), float(row["end"])
         except (KeyError, TypeError, ValueError):
             return parsed
-        if (old_start < lower - 0.01 or old_end > upper + 0.01
-                or old_end < upper - 0.01 or old_start < previous_end):
+        if (abs(old_start - lower) > 0.01 or abs(old_end - upper) > 0.01
+                or old_start < previous_end):
             # Start shifts over 20s or end shifts over 60s need manual review.
             # End corrections can be larger because the model sometimes ends
             # an event before the last transcript item it explicitly assigned.
@@ -203,6 +206,56 @@ def repair_local_alignment_defects(parsed: dict[str, Any], draft: dict[str, Any]
     return result
 
 
+def _source_ids(value: Any, label: str) -> list[int]:
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{label} must be a nonempty array")
+    if any(not (type(v) is int or isinstance(v, str) and v.isdecimal()) for v in value):
+        raise ValueError(f"{label} must contain integer source indices")
+    ids = [int(v) for v in value]
+    if len(ids) != len(set(ids)):
+        raise ValueError(f"{label} contains duplicate source indices")
+    return ids
+
+
+def _time(value: Any, label: str) -> float:
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError(f"{label} must be a finite number")
+    return float(value)
+
+
+def _phases(row: dict[str, Any], items: dict[int, Any], ids: list[int],
+            start: float, end: float) -> tuple[list[dict[str, Any]], list[str]]:
+    """Time derived from selected source spans is not exact behavioral duration."""
+    phases = row.get("phases", [])
+    if not isinstance(phases, list):
+        raise ValueError("phases must be an array")
+    output, annotations = [], []
+    if not phases:
+        annotations.append("未提供内部阶段；不自动补出教学行为。")
+    for position, phase in enumerate(phases):
+        if not isinstance(phase, dict) or phase.get("type") not in PHASE_TYPES:
+            raise ValueError(f"invalid phase type at {position}")
+        materialized = deepcopy(phase)
+        if "item_indices" in phase:
+            selected = _source_ids(phase["item_indices"], "phase.item_indices")
+            if not set(selected).issubset(ids):
+                raise ValueError("phase source indices must belong to its event")
+            spans = [{"item_index": i, "start": items[i]["start"], "end": items[i]["end"]}
+                     for i in sorted(selected)]
+            materialized.update(item_indices=sorted(selected),
+                start=min(s["start"] for s in spans), end=max(s["end"] for s in spans),
+                source_ranges=spans, time_precision="transcript_span")
+        else:
+            at = _time(phase.get("start"), "legacy phase.start")
+            until = _time(phase.get("end"), "legacy phase.end")
+            if at < start - 0.01 or until > end + 0.01 or until <= at:
+                raise ValueError("legacy phase time outside its event")
+            materialized["time_precision"] = "legacy_model_timestamps"
+            annotations.append("旧版阶段没有来源索引，时间仅为原模型划分，不当作来源验证的精确时长。")
+        output.append(materialized)
+    return output, list(dict.fromkeys(annotations))
+
+
 def validate_and_materialize(parsed: dict[str, Any], draft: dict[str, Any]) -> dict[str, Any]:
     rows = parsed.get("events")
     unit_rows = parsed.get("teaching_units")
@@ -220,20 +273,24 @@ def validate_and_materialize(parsed: dict[str, Any], draft: dict[str, Any]) -> d
         event_type = row.get("event_type")
         if event_type not in EVENT_TYPES:
             raise ValueError(f"invalid event_type: {event_type}")
-        ids = [int(item) for item in row.get("item_indices", [])]
-        if not ids:
-            raise ValueError("item_indices must not be empty")
+        ids = _source_ids(row.get("item_indices"), "event.item_indices")
         if any(item not in items for item in ids):
             raise ValueError(f"unknown transcript item in event {index}: {ids}")
         if used.intersection(ids):
             raise ValueError(f"transcript item reused in event {index}: {ids}")
         used.update(ids)
-        start = float(row["start"])
-        end = float(row["end"])
-        lower = min(items[item]["start"] for item in ids)
-        upper = max(items[item]["end"] for item in ids)
-        if start < lower - 0.01 or end > upper + 0.01 or end <= start or start < previous_end:
+        start = _time(row.get("start"), "event.start")
+        end = _time(row.get("end"), "event.end")
+        lower = min(_time(items[item]["start"], "source.start") for item in ids)
+        upper = max(_time(items[item]["end"], "source.end") for item in ids)
+        if abs(start - lower) > 0.01 or abs(end - upper) > 0.01 or end <= start or start < previous_end:
             raise ValueError(f"invalid event boundary: {start}-{end}")
+        scope = row.get("scope", "unclear")
+        if scope not in EVENT_SCOPES:
+            raise ValueError(f"invalid event scope: {scope}")
+        phases, annotations = _phases(row, items, ids, start, end)
+        if "scope" not in row:
+            annotations.append("未提供用途标记；保留unclear，不推断为课堂教学。")
         transcript_items = [items[item] for item in sorted(ids)]
         output.append({
             "event_id": f"event_{index:03d}",
@@ -247,7 +304,9 @@ def validate_and_materialize(parsed: dict[str, Any], draft: dict[str, Any]) -> d
             "duration": round(end - start, 3),
             "transcript": "".join(item["text"] for item in transcript_items),
             "transcript_items": transcript_items,
-            "phases": row.get("phases", []),
+            "phases": phases,
+            "scope": scope,
+            "annotations": annotations,
             "notes": str(row.get("notes", "")),
             "method": "text_llm_semantic_merge",
         })
@@ -293,6 +352,8 @@ def validate_and_materialize(parsed: dict[str, Any], draft: dict[str, Any]) -> d
                 "notes": "",
             })
         unit = teaching_units[-1]
+        if unit["title"] != event["unit_title"] or unit["unit_type"] != event["unit_type"]:
+            raise ValueError("inconsistent title/type for the same teaching unit")
         unit["end"] = event["end"]
         unit["duration"] = round(unit["end"] - unit["start"], 3)
         unit["event_ids"].append(event["event_id"])
